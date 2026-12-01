@@ -71,6 +71,8 @@ Comidas: el historial selecciona la última referencia completa por nombre sin l
 
 ## Fuentes de comportamiento y persistencia
 
+El selector de día usa el historial del navegador para actualizar comidas, pasos y entrenamientos sin reiniciar el dashboard; conserva la navegación de página para sesiones diarias activas. «Planes creados» consulta los planes al desplegarse. Las alertas visibles se marcan mediante `POST /api/notifications/read` con IDs limitados a la cuenta autenticada.
+
 - `comportamiento-sesion-comidas.md`: contrato e instrucciones del agente para comidas.
 - El contrato activo de comidas utiliza solo energía, proteína, carbohidratos y grasa. Retirada física de columnas obsoletas preparada en `mysql/migrations/0015_remove_unused_nutrient.sql`; revisar despliegue/recuperación en `esquema-bd.md` antes de aplicarla.
 - `comportamiento-sesion-entrenamientos.md`: contrato e instrucciones del análisis de entrenamientos.

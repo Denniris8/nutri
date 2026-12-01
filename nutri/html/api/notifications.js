@@ -38,4 +38,15 @@ async function markNotificationRead({ userId, notificationId, dbQuery }) {
   return Number((await dbQuery(`UPDATE notificaciones_usuario SET leida_en=COALESCE(leida_en,UTC_TIMESTAMP(3)) WHERE id=${notificationId} AND usuario_id=${userId}; SELECT COUNT(*) FROM notificaciones_usuario WHERE id=${notificationId} AND usuario_id=${userId};`)).split(/\s+/).at(-1)) === 1;
 }
 
-module.exports = { addNotification, markNotificationRead, notificationInsertSql, readNotifications, resolveNotificationsSql };
+async function markVisibleNotificationsRead({ userId, ids, dbQuery }) {
+  if (!/^[1-9]\d*$/.test(String(userId)) || !Array.isArray(ids) || !ids.length || ids.length > 50
+    || !ids.every((id) => typeof id === 'string' && /^[1-9]\d{0,19}$/.test(id))) {
+    throw Object.assign(new Error('IDs de alerta no válidos.'), { status: 400 });
+  }
+  const unique = [...new Set(ids)];
+  const scope = `usuario_id=${userId} AND id IN (${unique.join(',')})`;
+  const count = await dbQuery(`START TRANSACTION; UPDATE notificaciones_usuario SET leida_en=COALESCE(leida_en,UTC_TIMESTAMP(3)) WHERE ${scope}; SELECT COUNT(*) FROM notificaciones_usuario WHERE ${scope}; COMMIT;`);
+  return Number(count.trim()) === unique.length;
+}
+
+module.exports = { addNotification, markNotificationRead, markVisibleNotificationsRead, notificationInsertSql, readNotifications, resolveNotificationsSql };

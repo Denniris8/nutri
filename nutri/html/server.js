@@ -23,7 +23,7 @@ const { createAnalysisProgressRecorder } = require('./api/analysis-progress.js')
 const { calculateTrainingEnergy, deleteTrainingEntry, localCalendarDate, readDailyStepData, readTrainingEntries, recordTrainingError, saveDailySteps, saveTrainingEntry, visibleTrainingEntries } = require('./api/training-entries.js');
 const { activateTrainingPlan, deleteTrainingPlan, extractPlanDisclosure, recordedPlanFacts, readTrainingPlanForDate, readTrainingPlans, saveTrainingPlan, summarizeTrainingPlan } = require('./api/training-plans.js');
 const { planDraftStore, visiblePlan } = require('./api/plan-drafts.js');
-const { addNotification, markNotificationRead, notificationInsertSql, readNotifications, resolveNotificationsSql } = require('./api/notifications.js');
+const { addNotification, markNotificationRead, markVisibleNotificationsRead, notificationInsertSql, readNotifications, resolveNotificationsSql } = require('./api/notifications.js');
 
 const scrypt = promisify(scryptCallback);
 const sessionCookie = 'nutri_session';
@@ -759,7 +759,7 @@ COMMIT;`);
     }
 
     const notificationRead = pathname.match(/^\/api\/notifications\/([1-9]\d{0,19})\/read$/);
-    if (notificationRead) {
+    if (notificationRead || pathname === '/api/notifications/read') {
       if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }).end(); return; }
       if (!sameOrigin(request)) { authError(response, 403, 'Solicitud no permitida.'); return; }
       let claims;
@@ -767,9 +767,11 @@ COMMIT;`);
       catch { authError(response, 503, 'No se pudo actualizar la alerta.'); return; }
       if (!claims) { authError(response, 401, 'La sesión expiró. Inicia sesión de nuevo.'); return; }
       try {
-        const updated = await markNotificationRead({ userId: claims.sub, notificationId: notificationRead[1], dbQuery });
+        const updated = notificationRead
+          ? await markNotificationRead({ userId: claims.sub, notificationId: notificationRead[1], dbQuery })
+          : await markVisibleNotificationsRead({ userId: claims.sub, ids: (await bodyJson(request))?.ids, dbQuery });
         json(response, updated ? 200 : 404, { ok: updated });
-      } catch { authError(response, 503, 'No se pudo actualizar la alerta.'); }
+      } catch (error) { authError(response, error.status || 503, error.status ? error.message : 'No se pudo actualizar la alerta.'); }
       return;
     }
 

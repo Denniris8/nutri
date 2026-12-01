@@ -2,9 +2,18 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { notificationInsertSql, readNotifications } = require('./notifications.js');
+const { notificationInsertSql, readNotifications, markVisibleNotificationsRead } = require('./notifications.js');
 
 const textSql = (value) => `CONVERT(0x${Buffer.from(value).toString('hex')} USING utf8mb4)`;
+
+test('visible alerts use one scoped update and reject invalid ids before querying', async () => {
+  const queries = [];
+  const options = { userId: '27', dbQuery: async (sql) => { queries.push(sql); return '2'; } };
+  assert.equal(await markVisibleNotificationsRead({ ...options, ids: ['1', '2', '1'] }), true);
+  assert.match(queries[0], /UPDATE notificaciones_usuario .*WHERE usuario_id=27 AND id IN \(1,2\);/);
+  await assert.rejects(markVisibleNotificationsRead({ ...options, ids: ['1 OR 1=1'] }), { status: 400 });
+  assert.equal(queries.length, 1);
+});
 
 test('notification list and full unread total share one read-only snapshot and connection', async () => {
   let calls = 0;

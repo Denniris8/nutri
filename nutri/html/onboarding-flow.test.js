@@ -21,6 +21,7 @@ class Element {
   reportValidity() { this.reportedValidity = true; }
   isConnected = true;
   matches() { return false; }
+  closest() { return this.parent || null; }
   querySelector(selector) { return (this.queried ||= {})[selector] ||= new Element(); }
   querySelectorAll() { return []; }
   after() {}
@@ -93,13 +94,15 @@ function loadFlow(search = '', fetchOverride, options = {}) {
     createElement: () => new Element(),
   };
   const window = { fetch, addEventListener() {}, location: { href: `http://localhost/dashboard_nutricional.html${search}`, search, pathname: '/dashboard_nutricional.html', assign: (url) => destinations.push(url) } };
+  const historyEntries = [];
+  window.history = { pushState(_state, _title, url) { historyEntries.push(String(url)); window.location.href = String(url); } };
   const source = readFileSync(require.resolve('./onboarding-flow.js'), 'utf8');
   const testIntl = options.intl || { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'America/Mexico_City' }) }) };
   const storage = options.storage || new Map();
   const sessionStorage = { getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: (key) => storage.delete(key) };
   const context = vm.createContext({ document, window, fetch, Intl: testIntl, sessionStorage, AbortController, URL, URLSearchParams, navigator: { wakeLock: null }, setTimeout: options.setTimeout || ((callback, ms) => { if (ms <= 1500) setImmediate(callback); return 0; }), clearTimeout() {}, crypto: { randomUUID: () => '123e4567-e89b-42d3-a456-426614174000', getRandomValues: (bytes) => bytes.fill(1) } });
   vm.runInContext(source, context);
-  return { elements, modeButtons, destinations, requests, storage, evaluate: (code) => vm.runInContext(code, context) };
+  return { elements, modeButtons, destinations, historyEntries, requests, storage, evaluate: (code) => vm.runInContext(code, context) };
 }
 
 test('Chef blocks sending and duplicate closes until cleanup completes, then recovers after failure', async () => {
@@ -262,16 +265,38 @@ test('cancel on initial preferences revokes the session and returns to login', a
   assert.equal(destinations.pop(), '/login.html');
 });
 
+test('biometrics submits once and keeps the save confirmation when refresh fails', async () => {
+  const ids = ['biometricsForm', 'biometricsFormFeedback', 'biometricSource', 'biometricWeight', 'biometricNotes'];
+  let finishSave;
+  let posts = 0;
+  const flow = loadFlow('?date=2026-01-31', async (url) => {
+    if (url !== '/api/biometrics') return { ok: true, json: async () => ({}) };
+    posts++;
+    return new Promise((resolve) => { finishSave = resolve; });
+  }, { ids });
+  const form = flow.elements['#biometricsForm'];
+  form.reset = () => {};
+  flow.evaluate('updateBiometricSource = () => {}; loadBiometrics = async () => false; loadAccountProfile = async () => ({});');
+  const saving = form.dispatch('submit');
+  await form.dispatch('submit');
+  assert.equal(posts, 1);
+  finishSave({ ok: true, json: async () => ({}) });
+  await saving;
+  assert.match(flow.elements['#biometricsFormFeedback'].textContent, /quedó guardada/);
+  assert.equal(form.querySelector('button[type="submit"]').disabled, false);
+});
+
 test('calendar date picker navigates arbitrary dates and keeps the selected day in the URL', () => {
-  const { elements, destinations } = loadFlow();
+  const { elements, destinations, historyEntries } = loadFlow('?date=2026-01-31');
   elements['#daySelect'].value = '2026-01-31';
   elements['#previousDayButton'].dispatch('click');
-  assert.match(destinations.pop(), /date=2026-01-30/);
+  assert.match(historyEntries.pop(), /date=2026-01-30/);
   elements['#daySelect'].value = '2026-03-01';
   elements['#nextDayButton'].dispatch('click');
-  assert.match(destinations.pop(), /date=2026-03-02/);
+  assert.match(historyEntries.pop(), /date=2026-03-02/);
   elements['#daySelect'].value = '2026-02-30';
   elements['#daySelect'].dispatch('change');
+  assert.equal(historyEntries.length, 0);
   assert.equal(destinations.length, 0);
 });
 

@@ -115,6 +115,8 @@ let generatedTrainingMacros = null;
 let savedTrainingPlan = false;
 let savedTrainingPlans = [];
 let savedTrainingPlansLoadId = 0;
+const savedPlansSection = savedTrainingPlansList?.closest('details');
+let savedPlansNeedLoad = true;
 let selectedActiveTrainingPlan = null;
 let trainingPlanTargets = null;
 let trainingPlanSessionReady = true;
@@ -390,7 +392,7 @@ function renderSavedTrainingPlans() {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'No se pudo activar el plan.');
         notifyApp(`${startDate.value > localDate() ? 'Vigencia del plan programada' : 'Plan activo'} desde ${startDate.value}.`, 'success');
-        await Promise.all([loadSavedTrainingPlans(), loadTrainingEntries(dayInput?.value || localDate())]);
+        await Promise.all([refreshSavedPlansIfOpen(), loadTrainingEntries(dayInput?.value || localDate())]);
       } catch (error) {
         notifyApp(error.message || 'No se pudo activar el plan.', 'error');
       } finally { activate.disabled = false; }
@@ -412,7 +414,9 @@ function renderSavedTrainingPlans() {
 }
 
 async function loadSavedTrainingPlans() {
-  if (!savedTrainingPlansList) return;
+  if (!savedPlansSection?.open || !savedPlansNeedLoad) return;
+  savedPlansNeedLoad = false;
+  savedTrainingPlansList.setAttribute('aria-busy', 'true');
   const loadId = ++savedTrainingPlansLoadId;
   try {
     const response = await fetch('/api/training-plans', { credentials: 'same-origin' });
@@ -423,6 +427,7 @@ async function loadSavedTrainingPlans() {
     renderSavedTrainingPlans();
   } catch (error) {
     if (loadId !== savedTrainingPlansLoadId) return;
+    savedPlansNeedLoad = true;
     const message = document.createElement('li');
     message.className = 'hint';
     message.textContent = error.message || 'No se pudieron cargar los planes guardados.';
@@ -432,7 +437,12 @@ async function loadSavedTrainingPlans() {
   }
 }
 
-if (savedTrainingPlansList) void loadSavedTrainingPlans();
+function refreshSavedPlansIfOpen() {
+  savedPlansNeedLoad = true;
+  ++savedTrainingPlansLoadId;
+  return loadSavedTrainingPlans();
+}
+savedPlansSection?.addEventListener('toggle', loadSavedTrainingPlans);
 
 trainingPlanTrigger?.addEventListener('click', async () => {
   if (trainingPlanTrigger.disabled) return;
@@ -619,9 +629,7 @@ trainingPlanSaveButton?.addEventListener('click', async () => {
     trainingPlanSessionActive = false;
     generatedTrainingPlanRunId = null;
     trainingPlanSendButton.disabled = true;
-    savedTrainingPlans = [{ id: result.id, createdAt: result.createdAt, goals: generatedTrainingGoals, plan: generatedTrainingPlan, macros: generatedTrainingMacros }, ...savedTrainingPlans.filter((plan) => plan.id !== result.id)].slice(0, 3);
-    renderSavedTrainingPlans();
-    void loadSavedTrainingPlans();
+    void refreshSavedPlansIfOpen();
     trainingPlanSaveButton.textContent = 'Guardado';
     trainingPlanSaveButton.title = `Plan guardado el ${savedAt}`;
     planSummaryText.textContent = `Plan guardado · ${savedAt}. Para usar sus metas en las tarjetas, ve a la lista y activa el plan.`;
@@ -644,8 +652,7 @@ trainingPlanSaveButton?.addEventListener('click', async () => {
 
 goToSavedTrainingPlansButton?.addEventListener('click', async () => {
   trainingPlanDialog.close();
-  const plansSection = savedTrainingPlansList?.closest('details');
-  if (plansSection) plansSection.open = true;
+  if (savedPlansSection) savedPlansSection.open = true;
   await loadSavedTrainingPlans();
   savedTrainingPlansList?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   savedTrainingPlansList?.focus({ preventScroll: true });
@@ -711,13 +718,16 @@ async function notifyResultIfHidden(dialog, category, state, title, message, ref
     void refreshNotifications();
   } catch {}
 }
+let notificationLoadId = 0;
 async function refreshNotifications() {
   if (!notificationsList) return;
+  const loadId = ++notificationLoadId;
   notificationsList.setAttribute('aria-busy', 'true');
   try {
     const response = await fetch('/api/notifications', { credentials: 'same-origin' });
     if (!response.ok) throw new Error();
     const result = await response.json();
+    if (loadId !== notificationLoadId) return;
     notificationItems = result.notifications || [];
     renderNotifications();
     const unread = Number(result.unreadCount) || 0;
@@ -725,9 +735,9 @@ async function refreshNotifications() {
     notificationsBadge.textContent = unread > 99 ? '99+' : String(unread);
     notificationsButton.setAttribute('aria-label', `Alertas${unread ? `, ${unread} sin leer` : ''}`);
   } catch {
-    if (notificationsStatus) notificationsStatus.textContent = 'No se pudieron cargar las alertas. Intenta nuevamente.';
+    if (notificationsStatus && loadId === notificationLoadId) notificationsStatus.textContent = 'No se pudieron cargar las alertas. Intenta nuevamente.';
   } finally {
-    notificationsList.setAttribute('aria-busy', 'false');
+    if (loadId === notificationLoadId) notificationsList.setAttribute('aria-busy', 'false');
   }
 }
 
@@ -785,10 +795,18 @@ document.querySelector('#markNotificationsRead')?.addEventListener('click', asyn
   if (!ids.length) { button.textContent = 'No hay alertas sin leer'; return; }
   button.disabled = true;
   try {
-    await Promise.all(ids.map((id) => fetch(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'POST', credentials: 'same-origin' })));
+    const response = await fetch('/api/notifications/read', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
+    });
+    if (!response.ok) throw new Error();
     await refreshNotifications();
     button.textContent = 'Alertas marcadas como leídas';
-  } catch { notificationsStatus.textContent = 'No se pudieron actualizar las alertas.'; }
+    notifyApp(button.textContent, 'success');
+  } catch {
+    await refreshNotifications();
+    notificationsStatus.textContent = 'No se pudieron actualizar todas las alertas visibles.';
+    notifyApp(notificationsStatus.textContent, 'error');
+  }
   finally { button.disabled = false; setTimeout(() => { button.textContent = 'Marcar visibles como leídas'; }, 2500); }
 });
 notificationsList?.addEventListener('click', async (event) => {
@@ -1467,6 +1485,7 @@ async function loadBiometrics() {
   } catch {
     tableBody.textContent = 'No se pudieron cargar las mediciones.';
     notifyApp('No se pudieron cargar las mediciones.', 'error');
+    return false;
   } finally {
     tableBody.setAttribute('aria-busy', 'false');
   }
@@ -1492,6 +1511,9 @@ biometricsModal?.addEventListener('click', (event) => { if (event.target === bio
 biometricSource?.addEventListener('change', updateBiometricSource);
 biometricForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
+  const submit = biometricForm.querySelector('button[type="submit"]');
+  if (submit.disabled) return;
+  submit.disabled = true;
   const feedback = document.querySelector('#biometricsFormFeedback');
   feedback.textContent = '';
   const isBia = biometricSource.value === 'bia';
@@ -1512,13 +1534,18 @@ biometricForm?.addEventListener('submit', async (event) => {
     }
     biometricForm.reset();
     updateBiometricSource();
-    await loadBiometrics();
-    await loadAccountProfile();
     feedback.textContent = result.tmbStatus === 'created' ? 'Registro biométrico guardado; se agregó una estimación del metabolismo basal.' : 'Registro biométrico guardado.';
     notifyApp(feedback.textContent, 'success');
+    const [historyLoaded, profile] = await Promise.all([loadBiometrics(), loadAccountProfile()]);
+    if (historyLoaded === false || !profile) {
+      feedback.textContent = 'La medición quedó guardada. No se pudo actualizar la vista; no vuelvas a enviarla.';
+      notifyApp(feedback.textContent, 'info');
+    }
   } catch (error) {
     feedback.textContent = error.message || 'No se pudo guardar la medición.';
     notifyApp(feedback.textContent, 'error');
+  } finally {
+    submit.disabled = false;
   }
 });
 
@@ -2619,9 +2646,10 @@ if (dashboardTabs.length) {
   const showView = (view) => {
     dashboardTabs.forEach((button) => button.setAttribute('aria-current', String(button.dataset.dashboardTab === view ? 'page' : 'false')));
     dashboardViews.forEach((section) => { section.hidden = section.dataset.dashboardView !== view; });
-    if (params.has('view')) {
-      params.set('view', view);
-      history.replaceState(null, '', `${location.pathname}?${params}`);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('view')) {
+      url.searchParams.set('view', view);
+      history.replaceState(history.state, '', url);
     }
   };
   const initialView = [...dashboardTabs].some((button) => button.dataset.dashboardTab === params.get('view')) ? params.get('view') : 'today';
@@ -2992,31 +3020,61 @@ if (dayInput) {
   }).formatToParts(new Date()).reduce((parts, { type, value }) => (parts[type] = value, parts), {});
   const requestedDate = validDate(params.get('date') || '') ? params.get('date') : '';
   dayInput.value = requestedDate;
-  calendarDayReady = fetch('/api/onboarding/preferences', { credentials: 'same-origin' }).then(async (response) => {
-    if (!response.ok) return;
+  let initialDate = requestedDate;
+  let displayedDate = requestedDate;
+  if (!requestedDate) calendarDayReady = fetch('/api/onboarding/preferences', { credentials: 'same-origin' }).then(async (response) => {
+    if (!response.ok) throw new Error();
     const { preferences } = await response.json();
     const now = todayInTimezone(preferences?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone);
     const today = `${now.year}-${now.month}-${now.day}`;
-    if (dayInput.value && dayInput.value !== today) return;
-    dayInput.value = today;
-  }).catch(() => { if (!dayInput.value) dayInput.value = new Date().toISOString().slice(0, 10); });
+    return today;
+  }).catch(localDate).then((today) => {
+    initialDate = today;
+    if (!displayedDate) dayInput.value = displayedDate = today;
+  });
+  const changeDay = (date) => {
+    displayedDate = dayInput.value = date;
+    foodEntryDate = '';
+    foodTargetEntryId = null;
+    currentFoodEntries = null;
+    for (const id of ['mealCount', 'dailyStepsCount', 'dailyStepsEnergy', 'foodEntriesList', 'trainingEntriesList']) {
+      const element = document.querySelector(`#${id}`);
+      if (element) element.textContent = '—';
+    }
+    void loadFoodEntries(date);
+    void loadTrainingEntries(date);
+    void loadDailySteps(date);
+    if (document.querySelector('[data-dashboard-tab="progress"]')?.getAttribute('aria-current') === 'page') loadProgressNutrition();
+  };
+  const hasDailySession = () => foodPending || foodSessionPreparing || foodOpenCodeSessionActive ||
+    trainingSessionUiInitialized || trainingPending || garminInclusionPending || chefSessionActive;
   const navigateDate = (offset = 0) => {
     if (offset) {
+      if (!validDate(dayInput.value)) return;
       const date = new Date(`${dayInput.value}T12:00:00`);
       date.setDate(date.getDate() + offset);
       dayInput.value = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
     }
-    if (!validDate(dayInput.value)) return;
+    if (!validDate(dayInput.value)) { dayInput.value = displayedDate; return; }
+    if (dayInput.value === displayedDate) return;
     const url = new URL(window.location.href);
     url.searchParams.set('date', dayInput.value);
-    window.location.assign(`${url.pathname}${url.search}${url.hash}`);
+    if (hasDailySession()) { window.location.assign(url.href); return; }
+    window.history.pushState(null, '', url);
+    changeDay(dayInput.value);
   };
+  window.addEventListener('popstate', () => {
+    const date = new URL(window.location.href).searchParams.get('date') || initialDate;
+    if (date === displayedDate) return;
+    if (!validDate(date) || hasDailySession()) { window.location.reload(); return; }
+    changeDay(date);
+  });
   dayInput.addEventListener('change', () => navigateDate());
   document.querySelector('#previousDayButton')?.addEventListener('click', () => navigateDate(-1));
   document.querySelector('#nextDayButton')?.addEventListener('click', () => navigateDate(1));
 }
 
-let currentFoodEntries = [];
+let currentFoodEntries = null;
 let trainingManualNetCaloriesKcal = null;
 let trainingManualSupplementCaloriesKcal = null;
 let trainingGarminReportedCaloriesKcal = null;
@@ -3088,6 +3146,12 @@ function renderTrainingEnergySummary(consumedCaloriesKcal) {
 function renderMacroCards(records) {
   const cards = document.querySelector('#macroCards');
   if (!cards) return;
+  if (!records || trainingDayStatus === 'loading') {
+    cards.textContent = 'Resumen diario no disponible todavía.';
+    document.querySelector('#trainingEnergySummaryValues').textContent = '—';
+    document.querySelector('#trainingEnergySummaryWarning').hidden = true;
+    return;
+  }
   const items = records.filter((record) => record.state === 'completado').flatMap((record) => record.items || []);
   const energyUnavailable = items.some((item) => item.basis !== 'per_portion' || item.energyKcal == null || !Number.isFinite(Number(item.energyKcal)));
   const consumedCaloriesKcal = items.length ? energyUnavailable ? null : items.reduce((sum, item) => sum + Number(item.energyKcal), 0) : 0;
@@ -3209,7 +3273,7 @@ function renderFoodEntries(records) {
           const response = await fetch(`/api/food-entries/${encodeURIComponent(record.id)}`, { method: 'DELETE', credentials: 'same-origin' });
         if (!response.ok) throw new Error((await response.json()).error || 'No se pudo eliminar la comida.');
         notifyApp('Comida, alimentos y macros eliminados.', 'success');
-        await loadFoodEntries(record.fecha);
+        if (dayInput.value === record.fecha) await loadFoodEntries(record.fecha);
       } catch (error) {
         notifyApp(error.message || 'No se pudo eliminar la comida.', 'error');
         remove.disabled = false;
