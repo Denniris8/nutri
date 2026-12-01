@@ -833,3 +833,5 @@
 - 2026-11-23 10:12 CST — Incrementada la versión PATCH a 0.1.92 antes del commit solicitado; el dashboard obtiene la versión desde `VERSION`.
 - 2026-12-01 15:52 — Bloqueado el doble envío de biometría y separado el guardado del refresco paralelo. Marcado de alertas visibles por lote y cuenta, navegación diaria sin recarga en la consulta normal y carga de planes al abrir la lista. Sin cambios de esquema ni pruebas ejecutadas.
 - 2026-12-01 15:52 CST — Versión PATCH 0.1.93 para el commit solicitado; el dashboard toma la versión desde `VERSION`.
+- 2026-12-01 17:23 CST — Comidas: pausa y descarte explícito, corrección desde tarjeta, confirmación según visibilidad y repetición con fecha y porciones editables. La copia conserva fuentes y usa el identificador de solicitud para reintentos. Sin migraciones ni pruebas ejecutadas.
+- 2026-12-01 17:27 CST — Versión PATCH 0.1.94 para las mejoras de registro de comidas.

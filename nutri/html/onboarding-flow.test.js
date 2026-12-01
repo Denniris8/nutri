@@ -398,6 +398,18 @@ test('food modal can reopen during analysis without resubmitting the request', a
   assert.equal(elements['#foodEntryResult'], undefined);
 });
 
+test('pausing an unsent meal keeps its text and date without deleting the draft', async () => {
+  const { elements, requests } = loadFlow('?date=2026-12-01', undefined, { ids: ['pauseFoodButton'] });
+  await elements['#registerFoodButton'].dispatch('click');
+  elements['#foodDescription'].value = 'Arroz con verduras';
+  elements['#pauseFoodButton'].dispatch('click');
+  assert.equal(elements['#registerFoodDialog'].open, false);
+  await elements['#registerFoodButton'].dispatch('click');
+  assert.equal(elements['#foodDescription'].value, 'Arroz con verduras');
+  assert.match(elements['#foodEntryDate'].textContent, /2026-12-01/);
+  assert.equal(requests.some(([, options]) => options?.method === 'DELETE'), false);
+});
+
 test('food modal shows a safe OpenCode transport error without trace details', async () => {
   const { elements } = loadFlow('', async (url) => url === '/api/food-entries'
     ? { ok: false, json: async () => ({ message: 'El servicio no respondió.' }) }

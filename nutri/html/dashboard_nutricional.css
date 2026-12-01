@@ -412,7 +412,7 @@ details:not([open]) > .collapsible-summary::after { transform: rotate(-90deg); }
 .meal-alert-window { border-color: #80652d; box-shadow: inset 3px 0 #e9c36f; }
 .meal-alert-dup { border-color: #e7aaa3; box-shadow: inset 3px 0 var(--bad); }
 .meal-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
-.meal-head-actions { display: flex; align-items: center; gap: 8px; }
+.meal-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .meal-delete-button:hover { background: #d92d20; }
 .meal-delete-button:disabled { opacity: .55; cursor: wait; }
 .meal h3 { margin: 0; font-size: var(--type-title); font-weight: 620; }

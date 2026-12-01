@@ -100,6 +100,8 @@ Las sesiones OpenCode de entrenamiento y generación de planes se identifican po
 
 ## `registros_comidas`
 
+«Repetir comida» crea un registro completado con un `request_id` nuevo y la fecha de destino confirmada. Inserta sus alimentos y calcula los totales en la misma transacción, sin cambiar el original ni duplicar su conversación. Reintentar el mismo envío reutiliza la clave única por usuario y solicitud.
+
 Al guardar, anexar o corregir alimentos, cada total se calcula solo si todos los ítems tienen base `per_portion` y un valor no NULL para ese macro. El contrato activo solo utiliza energía, proteína, carbohidratos y grasa.
 
 Una fila por registro o borrador: `id` PK, `usuario_id` FK, `registro_comida_destino_id` FK autorreferente nullable para anexos pendientes, `request_id` único por usuario para reintentos y continuidad del chat, `fecha_consumo`, `descripcion_original`, estado `ENUM('pendiente','requiere_aclaracion','completado','borrador_chat')`, pregunta pendiente y totales de macros/fuente frente a 4-4-9. `borrador_chat` identifica explícitamente borradores ocultos de la lista y sin totales; los registros anteriores con otros estados siguen siendo visibles. Solo `completado` participa en balances. El servidor solo anexa a un registro completado del mismo usuario y día, dentro de una transacción que guarda los nuevos ítems, recalcula los totales y registra el `request_id` idempotente antes de borrar el borrador. `creado_en` se guarda en UTC y alimenta el orden/hora de la lista diaria. El texto original se conserva durante las aclaraciones. Índice por usuario/fecha y FKs con borrado en cascada. Tabla creada en MySQL el 2026-10-13; `borrador_chat` y destino de anexo agregados el 2026-10-14.

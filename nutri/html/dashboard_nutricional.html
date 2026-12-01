@@ -435,7 +435,20 @@
       <p id="foodEntryFeedback" role="status" aria-live="polite"></p>
       <div class="action-plan-dialog-actions">
         <button id="saveFoodButton" type="submit">Guardar</button>
+        <button id="pauseFoodButton" type="button" class="button-muted">Continuar después</button>
+        <button id="discardFoodButton" type="button" class="button-muted">Descartar borrador</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="repeatFoodDialog" class="more-form-dialog" aria-labelledby="repeatFoodTitle">
+    <header class="more-form-header"><h2 id="repeatFoodTitle">Repetir comida</h2></header>
+    <form id="repeatFoodForm" class="more-form-body">
+      <label>Guardar copia para el día <input id="repeatFoodDate" type="date" required></label>
+      <div id="repeatFoodItems"></div>
+      <p class="hint">Revisa las porciones. La comida original no se modifica.</p>
+      <button type="submit">Confirmar y guardar copia</button>
+      <button type="button" id="cancelRepeatFood" class="button-muted">Cancelar</button>
     </form>
   </dialog>
 

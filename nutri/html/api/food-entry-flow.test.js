@@ -2,6 +2,27 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { performance } = require('node:perf_hooks');
 const { applyFoodMacroReferences, foodItemIssues, normalizeFoodReply, parseFoodReferenceTime, parseFoodReply, pendingFoodItemSql, readFoodEntries, saveFoodEntry } = require('./food-entries.js');
+
+test('a confirmed repeat scales the selected portion from the owned record and writes a separate meal', async () => {
+  const queries = [];
+  const original = { entryId: '7', itemId: '8', name: 'Arroz', sourceText: '100 g de arroz', quantity: '100 g',
+    quantityGrams: 100, basis: 'per_portion', macroSource: 'declarado_usuario', macroStatus: 'declarado',
+    proteinG: 2, carbohydrateG: 28, fatG: 0, energyKcal: 120 };
+  let result;
+  await saveFoodEntry({ userId: '12', response: {}, data: { requestId: '00000000-0000-4000-8000-000000000001',
+    fecha: '2026-12-01', descripcion: 'Repetir comida', repeat: { id: '7', sourceDate: '2026-11-30', portions: [{ id: '8', grams: 150 }] } },
+    textSql: (value) => `'${value}'`, json: (_, status, body) => { result = { status, body }; },
+    dbQuery: async (sql) => {
+      queries.push(sql);
+      if (sql.includes("SELECT 'records'")) return `records\n{"id":"7","state":"completado"}\nitems\n${JSON.stringify(original)}\nclarifications`;
+      return '';
+    } });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.fecha, '2026-12-01');
+  assert.match(queries[1], /e.usuario_id=12/);
+  assert.match(queries[2], /'per_portion','declarado',180,180,3,42,0/);
+  assert.match(queries[2], /WHERE e.id=@copy_id AND e.usuario_id=12;\nCOMMIT/);
+});
 const { deleteFoodOpenCodeSession, findOpenFoodFactsProduct, findUsdaFood, openCodeRequest, requestFoodDescription, withFoodOperationLock, withFoodSessionLock } = require('./opencode-food.js');
 
 const sausageEggDescription = '30g salchicha d recreo kit, 100g tortillas d maíz 5 tortillas, 235g huevo revuelto cocido menos el peso de la salchicha 6 claras 2 yemas';

@@ -2303,10 +2303,17 @@ async function restoreFoodDraft(feedback) {
   return draft;
 }
 
-document.querySelector('#registerFoodButton')?.addEventListener('click', async (event) => {
+document.querySelector('#registerFoodButton')?.addEventListener('click', (event) => openFoodComposer(event.currentTarget));
+async function openFoodComposer(trigger, correction = null) {
   await calendarDayReady;
-  if (foodSessionPreparing && foodDialog.open) return;
-  foodTrigger = event.currentTarget;
+  foodTrigger = trigger;
+  const keepComposer = foodSessionReady && (foodOpenCodeSessionActive || foodTargetEntryId ||
+    document.querySelector('#foodDescription').value.trim() || document.querySelector('#foodChatMessages')?.querySelector('[data-role="user"]'));
+  if (keepComposer || foodPending || foodSessionPreparing) {
+    if (!foodDialog.open) foodDialog.showModal();
+    if (correction) notifyApp('Continúa o descarta el borrador abierto antes de corregir otra comida.', 'info');
+    return;
+  }
   const feedback = document.querySelector('#foodEntryFeedback');
   const foodLoading = document.querySelector('#foodLoading');
   const foodChatThread = document.querySelector('#foodChatThread');
@@ -2331,6 +2338,15 @@ document.querySelector('#registerFoodButton')?.addEventListener('click', async (
   try {
     const draft = await restoreFoodDraft(feedback);
     if (generation !== foodSessionGeneration) return;
+    if (!draft) {
+      foodEntryDate = correction?.fecha || foodDate();
+      if (correction) {
+        foodTargetEntryId = String(correction.id);
+        document.querySelector('#foodEntryDate').textContent = `Corregir comida del ${correction.fecha}: ${correction.items.map((item) => [item.name, item.quantity].filter(Boolean).join(' · ')).join('; ') || correction.description}`;
+        feedback.textContent = 'Indica el alimento y la corrección. Se actualizará esta misma comida.';
+        description.placeholder = 'Ej.: Corrige las tortillas: fueron 2, no 3.';
+      }
+    } else if (correction) notifyApp('Hay un borrador pendiente. Continúalo o descártalo primero.', 'info');
     foodSessionReady = true;
     foodOpenCodeSessionActive = Boolean(draft);
     description.disabled = false;
@@ -2350,29 +2366,34 @@ document.querySelector('#registerFoodButton')?.addEventListener('click', async (
     foodChatThread.hidden = !document.querySelector('#foodChatMessages').children.length;
     saveButton.disabled = !foodSessionReady;
   }
-});
-async function closeFoodDialog() {
+}
+function closeFoodDialog() { foodDialog.close(); }
+async function discardFoodDraft() {
   const description = document.querySelector('#foodDescription');
   const saveButton = document.querySelector('#saveFoodButton');
-  if (foodPending) { notifyApp('Espera a que termine el registro antes de cancelar.', 'info'); return; }
-  const hasWork = foodOpenCodeSessionActive || foodSessionPreparing || Boolean(description.value.trim())
-    || Boolean(document.querySelector('#foodChatMessages')?.querySelector('[data-role="user"]'));
-  if (hasWork && !await confirmFlowExit('La conversación y el borrador de comida sin guardar se eliminarán. ¿Quieres salir?')) return;
+  if (foodPending || foodSessionPreparing || !foodSessionReady) { notifyApp('Espera a que el borrador esté disponible para descartarlo.', 'info'); return; }
+  if (!await confirmFlowExit('Se eliminarán este borrador y su conversación. La comida original se conserva. ¿Descartar?')) return;
   const generation = ++foodSessionGeneration;
-  foodSessionReady = foodSessionPreparing = false;
+  foodSessionReady = false;
+  foodSessionPreparing = true;
+  description.disabled = saveButton.disabled = true;
   try {
-    const response = await fetch('/api/food/session', {
-      method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestId: foodRequestId, targetEntryId: foodTargetEntryId }),
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || 'No se pudo eliminar la sesión de comida.');
+    if (foodOpenCodeSessionActive || document.querySelector('#foodChatMessages')?.querySelector('[data-role="user"]')) {
+      const response = await fetch('/api/food/session', {
+        method: 'DELETE', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: foodRequestId }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || 'No se pudo eliminar la sesión de comida.');
+    }
     foodRequestId = '';
     foodTargetEntryId = null;
     foodEntryDate = '';
     foodOpenCodeSessionActive = false;
+    description.value = '';
+    foodPreviewEdits = [];
     foodDialog.close();
-    notifyApp('Sesión e historial de la conversación de comida eliminados.', 'success');
+    notifyApp('Borrador descartado.', 'success');
   } catch (error) {
     if (generation === foodSessionGeneration) {
       foodSessionReady = foodOpenCodeSessionActive = true;
@@ -2380,8 +2401,10 @@ async function closeFoodDialog() {
       saveButton.disabled = false;
       notifyApp(error.message, 'error');
     }
-  }
+  } finally { foodSessionPreparing = false; }
 }
+document.querySelector('#discardFoodButton')?.addEventListener('click', discardFoodDraft);
+document.querySelector('#pauseFoodButton')?.addEventListener('click', closeFoodDialog);
 document.querySelector('#closeFoodDialog')?.addEventListener('click', closeFoodDialog);
 foodDialog?.addEventListener('cancel', (event) => { event.preventDefault(); void closeFoodDialog(); });
 foodDialog?.addEventListener('click', (event) => { if (event.target === foodDialog) void closeFoodDialog(); });
@@ -2401,6 +2424,7 @@ foodForm?.addEventListener('submit', (event) => {
 async function submitFoodMessage(retry = null) {
   if (foodPending || !foodSessionReady) return;
   await calendarDayReady;
+  if (foodPending || !foodSessionReady) return;
   const feedback = document.querySelector('#foodEntryFeedback');
   const saveButton = document.querySelector('#saveFoodButton');
   const foodLoading = document.querySelector('#foodLoading');
@@ -2410,7 +2434,8 @@ async function submitFoodMessage(retry = null) {
   const text = retry?.text || description.value.trim();
   if (!text) return;
   const audioReady = unlockFoodAudio();
-  const body = retry?.body || { requestId: foodRequestId, fecha: foodDate(), descripcion: text, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, targetEntryId: foodTargetEntryId, previewEdits: foodPreviewEdits, suppressNotification: true };
+  const message = foodTargetEntryId && !foodOpenCodeSessionActive ? `Corrige esta comida: ${text}` : text;
+  const body = retry?.body || { requestId: foodRequestId, fecha: foodDate(), descripcion: message, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, targetEntryId: foodTargetEntryId, previewEdits: foodPreviewEdits, suppressNotification: true };
   foodPreviewEdits = [];
   let draftRestored = false;
   let resultNotificationHandled = false;
@@ -2509,7 +2534,7 @@ async function submitFoodMessage(retry = null) {
       await notifyResultIfHidden(foodDialog, 'comida', 'requiere_respuesta', 'Comida: falta una aclaración', result.question || result.message, result.entryId);
     } else if (result.state === 'cancelado') {
       const selectedDate = foodDate();
-      await loadFoodEntries(selectedDate);
+      if (dayInput?.value === selectedDate) await loadFoodEntries(selectedDate);
       foodSessionReady = foodOpenCodeSessionActive = false;
       foodDialog.close();
       foodRequestId = createFoodRequestId();
@@ -2518,50 +2543,31 @@ async function submitFoodMessage(retry = null) {
       notifyApp(result.message, 'info');
       resultNotificationHandled = true;
     } else {
-      if (result.refreshRequired) {
-        foodSessionReady = foodOpenCodeSessionActive = false;
-        foodRequestId = createFoodRequestId();
-        foodTargetEntryId = null;
-        foodEntryDate = '';
-        foodDialog.close();
-        resultNotificationHandled = true;
-        if (result.fecha && result.fecha !== foodDate()) {
-          const url = new URL(window.location.href);
-          url.searchParams.set('date', result.fecha);
-          navigateWithNotice(result.message, `${url.pathname}${url.search}${url.hash}`);
-          return;
-        }
-        notifyApp(result.message, 'info');
-        try { await loadFoodEntries(result.fecha || foodDate()); }
-        catch { notifyApp('La comida quedó guardada. Actualiza el día para ver los datos; no vuelvas a enviarla.', 'info'); }
-        return;
-      }
+      resultNotificationHandled = true;
+      await notifyResultIfHidden(foodDialog, 'comida', 'guardado', 'Comida guardada', result.message || 'El registro de comida quedó guardado.', result.entryId);
       if (result.appended) { await audioReady; playFoodAddedSound(); }
-      if (result.fecha && result.fecha !== foodDate()) {
+      foodSessionReady = foodOpenCodeSessionActive = false;
+      if (result.fecha && result.fecha !== dayInput?.value && foodDialog.open) {
         foodDialog.close();
         const url = new URL(window.location.href);
         url.searchParams.set('date', result.fecha);
         navigateWithNotice(result.message || 'Comida guardada en la fecha calendario anterior.', `${url.pathname}${url.search}${url.hash}`);
         return;
       }
-      if (Array.isArray(result.records)) {
-        foodEntriesLoadId += 1;
-        renderFoodEntries(result.records);
-        document.querySelector('#foodEntriesList')?.setAttribute('aria-busy', 'false');
+      if (!result.fecha || result.fecha === dayInput?.value) {
+        if (Array.isArray(result.records)) {
+          foodEntriesLoadId += 1;
+          renderFoodEntries(result.records);
+          document.querySelector('#foodEntriesList')?.setAttribute('aria-busy', 'false');
+        } else await loadFoodEntries(result.fecha || foodDate());
       }
-      else await loadFoodEntries(foodDate());
-      foodSessionReady = foodOpenCodeSessionActive = false;
       foodDialog.close();
       foodRequestId = createFoodRequestId();
-      foodEntryDate = foodDate();
-      foodTargetEntryId = result.entryId;
-      document.querySelector('#foodDescriptionLabel').textContent = 'Agregar o corregir alimentos';
-      description.placeholder = 'Indica qué alimento agregar o corregir en esta comida…';
+      foodEntryDate = '';
+      foodTargetEntryId = null;
       saveButton.textContent = 'Enviar mensaje';
       feedback.textContent = result.message || 'Comida guardada.';
-      notifyApp(feedback.textContent, 'success');
-      resultNotificationHandled = true;
-      await notifyResultIfHidden(foodDialog, 'comida', 'guardado', 'Comida guardada', result.message || 'El registro de comida quedó guardado.', result.entryId);
+      notifyApp(feedback.textContent, result.refreshRequired ? 'info' : 'success');
     }
   } catch (error) {
     finishFoodProgress('Análisis detenido; se conserva el borrador si llegó a guardarse.');
@@ -3034,8 +3040,10 @@ if (dayInput) {
   });
   const changeDay = (date) => {
     displayedDate = dayInput.value = date;
-    foodEntryDate = '';
-    foodTargetEntryId = null;
+    if (!foodSessionReady && !foodPending && !foodSessionPreparing) {
+      foodEntryDate = '';
+      foodTargetEntryId = null;
+    }
     currentFoodEntries = null;
     for (const id of ['mealCount', 'dailyStepsCount', 'dailyStepsEnergy', 'foodEntriesList', 'trainingEntriesList']) {
       const element = document.querySelector(`#${id}`);
@@ -3046,8 +3054,7 @@ if (dayInput) {
     void loadDailySteps(date);
     if (document.querySelector('[data-dashboard-tab="progress"]')?.getAttribute('aria-current') === 'page') loadProgressNutrition();
   };
-  const hasDailySession = () => foodPending || foodSessionPreparing || foodOpenCodeSessionActive ||
-    trainingSessionUiInitialized || trainingPending || garminInclusionPending || chefSessionActive;
+  const hasDailySession = () => trainingSessionUiInitialized || trainingPending || garminInclusionPending || chefSessionActive;
   const navigateDate = (offset = 0) => {
     if (offset) {
       if (!validDate(dayInput.value)) return;
@@ -3232,6 +3239,60 @@ function renderMacroCards(records) {
   renderTrainingEnergySummary(consumedCaloriesKcal);
 }
 
+const repeatDialog = document.querySelector('#repeatFoodDialog');
+const repeatForm = document.querySelector('#repeatFoodForm');
+let repeatSource;
+let repeatRequestId;
+let repeatSaving = false;
+function openRepeatFood(record) {
+  repeatSource = record;
+  repeatRequestId = createFoodRequestId();
+  document.querySelector('#repeatFoodDate').value = dayInput.value;
+  const list = document.querySelector('#repeatFoodItems');
+  list.replaceChildren();
+  for (const item of record.items) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = input.step = '0.001';
+    input.max = '9999999.999';
+    input.required = true;
+    input.value = item.quantityGrams ?? '';
+    input.disabled = item.quantityGrams == null && item.basis === 'per_portion';
+    label.textContent = input.disabled ? `${item.name}: misma porción (${item.quantity || item.sourceText})` : `${item.name} · gramos consumidos`;
+    if (input.disabled) input.hidden = true;
+    input.dataset.id = String(item.itemId);
+    label.append(input);
+    list.append(label);
+  }
+  repeatDialog.showModal();
+}
+document.querySelector('#cancelRepeatFood')?.addEventListener('click', () => { if (!repeatSaving) repeatDialog.close(); });
+repeatDialog?.addEventListener('cancel', (event) => { if (repeatSaving) event.preventDefault(); });
+repeatForm?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (repeatSaving) return;
+  const submit = repeatForm.querySelector('button[type=submit]');
+  const date = document.querySelector('#repeatFoodDate').value;
+  const portions = Array.from(document.querySelectorAll('#repeatFoodItems input'), (input) => ({
+    id: input.dataset.id, grams: input.disabled ? null : input.valueAsNumber,
+  }));
+  repeatSaving = submit.disabled = true;
+  try {
+    const response = await fetch('/api/food-entries', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId: repeatRequestId, fecha: date, descripcion: 'Repetir comida',
+        repeat: { id: String(repeatSource.id), sourceDate: repeatSource.fecha, portions } }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'No se pudo guardar la copia.');
+    repeatDialog.close();
+    notifyApp(result.message, 'success');
+    if (dayInput.value === result.fecha) await loadFoodEntries(result.fecha);
+  } catch (error) { notifyApp(error.message || 'No se pudo confirmar la copia.', 'error'); }
+  finally { repeatSaving = submit.disabled = false; }
+});
+
 function renderFoodEntries(records) {
   const list = document.querySelector('#foodEntriesList');
   if (!list) return;
@@ -3280,6 +3341,22 @@ function renderFoodEntries(records) {
       }
     });
     headActions.append(time, remove);
+    if (record.state === 'completado') {
+      const correct = document.createElement('button');
+      correct.type = 'button';
+      correct.className = 'button-muted';
+      correct.textContent = 'Corregir';
+      correct.addEventListener('click', () => openFoodComposer(correct, record));
+      headActions.append(correct);
+      if (record.items?.length) {
+        const repeat = document.createElement('button');
+        repeat.type = 'button';
+        repeat.className = 'button-muted';
+        repeat.textContent = 'Repetir comida';
+        repeat.addEventListener('click', () => openRepeatFood(record));
+        headActions.append(repeat);
+      }
+    }
     header.append(title, headActions);
     card.append(header);
     for (const item of record.items || []) {

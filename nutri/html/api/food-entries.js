@@ -687,6 +687,52 @@ function saveFoodEntry(args) {
   return withFoodOperationLock(args.userId, () => saveFoodEntryUnlocked(args));
 }
 
+function repeatedFoodItem(original, grams) {
+  const oldGrams = original.quantityGrams == null ? null : Number(original.quantityGrams);
+  const unchanged = grams === oldGrams && original.basis === 'per_portion';
+  if (!unchanged && (!(grams > 0) || !(original.basis === 'per_100g' || oldGrams > 0))) return null;
+  if (grams !== null && (!Number.isFinite(grams) || grams <= 0 || roundFoodDecimal(grams, 3) !== grams)) return null;
+  const factor = unchanged ? 1 : grams / (original.basis === 'per_100g' ? 100 : oldGrams);
+  const quantityText = unchanged ? original.quantity : `${grams} g`;
+  const item = {
+    ...original, quantityGrams: grams, quantityText, macroBasis: 'per_portion',
+    sourceText: unchanged ? original.sourceText : `${quantityText} de ${original.name}`,
+    macros: Object.fromEntries(['energyKcal', 'proteinG', 'carbohydrateG', 'fatG'].map((key) =>
+      [key, original[key] == null ? null : roundFoodDecimal(original[key] * factor)])),
+  };
+  return validFoodItem(item) ? item : null;
+}
+
+async function saveRepeatedFood({ repeat, entry, userId, dbQuery, textSql }) {
+  const invalid = (message) => Object.assign(new Error(message), { status: 400 });
+  if (!/^[1-9]\d*$/.test(String(repeat?.id)) || !Array.isArray(repeat?.portions) || !repeat.portions.length) throw invalid('Selecciona una comida y sus porciones.');
+  const prior = await dbQuery(`SELECT JSON_OBJECT('fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),'state',estado) FROM registros_comidas WHERE usuario_id=${userId} AND request_id=${textSql(entry.requestId)};`);
+  if (prior) {
+    const saved = JSON.parse(prior);
+    if (saved.state !== 'completado') throw invalid('Esta solicitud pertenece a un borrador.');
+    return saved.fecha;
+  }
+  const meals = await readFoodEntries({ userId, fecha: repeat.sourceDate, dbQuery, textSql });
+  const source = meals.find((meal) => String(meal.id) === String(repeat.id) && meal.state === 'completado');
+  if (!source || source.items.length !== repeat.portions.length) throw invalid('La comida original cambió. Vuelve a abrirla.');
+  const items = source.items.map((original, index) => {
+    const portion = repeat.portions[index];
+    if (String(original.itemId) !== portion?.id) throw invalid('La lista de alimentos cambió.');
+    const item = repeatedFoodItem(original, portion.grams);
+    if (!item) throw invalid(`Revisa el gramaje y los macros de ${original.name} antes de repetir la comida.`);
+    return item;
+  });
+  const columns = ['energia_kcal', 'energia_449_kcal', 'proteina_g', 'carbohidratos_g', 'grasa_g'];
+  const description = `Copia de comida del ${repeat.sourceDate}: ${items.map((item) => item.sourceText).join('; ')}`.slice(0, 5000);
+  await dbQuery(`SET time_zone='+00:00'; START TRANSACTION;
+INSERT INTO registros_comidas(usuario_id,request_id,fecha_consumo,descripcion_original,estado,creado_en) VALUES (${userId},${textSql(entry.requestId)},${textSql(entry.fecha)},${textSql(description)},'completado',UTC_TIMESTAMP(3));
+SET @copy_id=LAST_INSERT_ID();
+${items.map((item) => pendingFoodItemSql('@copy_id', item, textSql)).join(';\n')};
+UPDATE registros_comidas e JOIN (SELECT ${columns.map((col) => `SUM(${col}) AS ${col}`).join(',')} FROM registros_comida_items WHERE registro_comida_id=@copy_id) t SET ${columns.map((col) => `e.${col}=t.${col}`).join(',')} WHERE e.id=@copy_id AND e.usuario_id=${userId};
+COMMIT;`);
+  return entry.fecha;
+}
+
 async function saveFoodEntryUnlocked({ response, data, userId, dbQuery, textSql, json, requestOpenCode, now = () => new Date() }) {
   const suppressNotification = data?.suppressNotification === true;
   if (!/^\d+$/.test(String(userId))) { json(response, 400, { error: 'Cuenta no válida.' }); return; }
@@ -695,6 +741,16 @@ async function saveFoodEntryUnlocked({ response, data, userId, dbQuery, textSql,
   catch (error) { json(response, error.status || 400, { error: error.message }); return; }
 
   const trace = { id: randomUUID(), events: [] };
+  if (data.repeat != null) {
+    try {
+      const fecha = await saveRepeatedFood({ repeat: data.repeat, entry, userId, dbQuery, textSql });
+      json(response, 200, { state: 'completado', fecha, message: `Copia guardada para ${fecha}.` });
+    } catch (error) {
+      if (!error.status) await recordFoodError({ dbQuery, textSql, userId, trace, stage: 'repeat_food', error, httpStatus: 503 }).catch(() => {});
+      json(response, error.status || 503, { error: error.status ? error.message : 'No se pudo confirmar la copia; reintenta con la misma solicitud.' });
+    }
+    return;
+  }
   trace.onEvent = (event) => reportFoodProgress(userId, entry.requestId, event);
   traceFoodSession(trace, 'save_received');
   let entryId;
@@ -1057,7 +1113,8 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
         ? `No pude identificar los alimentos que necesitan macros en la comida de las ${matchedMeals[0].hora}. Indica cuáles quieres completar.`
         : `No pude identificar una sola comida para completar macros. Indica cuál: ${matchedMeals.map((meal) => `${meal.hora}: ${(meal.alimentos || []).join(', ') || meal.descripcion}`).join('; ') || 'no hay comidas completadas disponibles'}.`;
     }
-    if (activeTarget && !clarification && asksCorrection && !asksAddition && result.action !== 'update') {
+    const correctingFromCard = activeTarget && saved.description?.startsWith('Corrige esta comida: ');
+    if (activeTarget && !clarification && (correctingFromCard || asksCorrection && !asksAddition) && result.action !== 'update') {
       appendTargetId = null;
       updateTargetId = null;
       clarification = 'Para corregir, indica qué alimento guardado quieres actualizar y la cantidad correcta.';
@@ -1065,7 +1122,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
       if (items.some((item) => item.targetItemId != null)) clarification = 'Elige si quieres agregar alimentos o corregir uno ya guardado.';
       else { updateTargetId = null; appendTargetId = activeTarget.id; }
     }
-    const retainedTargetId = updateTargetId || appendTargetId || (activeTarget && (!createsNew || asksCorrection && !asksAddition) ? activeTarget.id : null);
+    const retainedTargetId = updateTargetId || appendTargetId || (activeTarget && (correctingFromCard || !createsNew || asksCorrection && !asksAddition) ? activeTarget.id : null);
     if (updateTargetId != null) {
       const availableItemIds = new Set((target?.items || []).map((item) => String(item.targetItemId)));
       if (!items.some((item) => item.targetItemId != null) || items.some((item) => item.targetItemId != null && !availableItemIds.has(String(item.targetItemId)))) {
