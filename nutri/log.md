@@ -837,3 +837,5 @@
 - 2026-12-01 17:27 CST — Versión PATCH 0.1.94 para las mejoras de registro de comidas.
 - 2026-12-01 23:09 CST — Registro de comidas: edición conjunta sin sobrescribir la aclaración, entrada por etiqueta, búsqueda del historial propio, estado del compositor al cerrarlo y totales al ajustar una copia. Sin migraciones ni pruebas ejecutadas.
 - 2026-12-01 23:11 CST — Versión PATCH 0.1.95 para las mejoras del registro de comidas.
+- 2026-12-02 09:19 CST — Evita la aclaración redundante «qué alimentos guardar o actualizar» cuando la entrada ya contiene alimentos y cantidades completas; conserva preguntas de cantidad, corrección o destino ambiguo. Sin pruebas ejecutadas.
+- 2026-12-02 09:20 CST — Versión PATCH 0.1.96 para el commit de la corrección del flujo de comidas.

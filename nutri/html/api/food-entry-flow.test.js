@@ -1,7 +1,19 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { performance } = require('node:perf_hooks');
-const { applyFoodMacroReferences, foodItemIssues, normalizeFoodReply, parseFoodReferenceTime, parseFoodReply, pendingFoodItemSql, readFoodEntries, saveFoodEntry } = require('./food-entries.js');
+const { applyFoodMacroReferences, foodItemIssues, normalizeFoodReply, parseFoodReferenceTime, parseFoodReply, pendingFoodItemSql, readFoodEntries, saveFoodEntry, shouldSkipFoodSelectionQuestion } = require('./food-entries.js');
+
+test('does not reprompt which foods to save when the user already named complete foods', () => {
+  const items = [{ name: 'Pollo', sourceText: '150 g de pollo', quantityGrams: 150,
+    macroBasis: 'per_portion', macroStatus: 'estimado', macroSource: 'opencode_estimado',
+    macros: { energyKcal: 165, proteinG: 31, carbohydrateG: 0, fatG: 4 } }];
+  const options = { items, correctionIntent: false, activeTarget: null, asksAddition: false,
+    requestedTime: null, foodReference: null, targetEntryId: null };
+  assert.equal(shouldSkipFoodSelectionQuestion({ ...options, question: '¿Qué alimentos ibas a guardar o actualizar?' }), true);
+  assert.equal(shouldSkipFoodSelectionQuestion({ ...options, items: [], question: '¿Qué alimentos ibas a guardar?' }), false);
+  assert.equal(shouldSkipFoodSelectionQuestion({ ...options, correctionIntent: true, question: '¿Qué alimentos quieres actualizar?' }), false);
+  assert.equal(shouldSkipFoodSelectionQuestion({ ...options, items: [{ ...items[0], quantityGrams: null }], question: '¿Qué alimentos quieres guardar?' }), false);
+});
 
 test('a confirmed repeat scales the selected portion from the owned record and writes a separate meal', async () => {
   const queries = [];

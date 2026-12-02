@@ -431,6 +431,15 @@ function validFoodItem(item) {
   return foodItemIssues(item).length === 0;
 }
 
+function shouldSkipFoodSelectionQuestion({ question, items, correctionIntent, activeTarget, asksAddition, requestedTime, foodReference, targetEntryId }) {
+  return typeof question === 'string'
+    && /\b(?:qué|que|cuáles|cuales)\s+(?:alimentos?|comidas?)\b.{0,120}\b(?:guardar|guarde|guardo|registrar|registre|agregar|agregue|actualizar|actualice|anotar|anote)\b/i.test(question)
+    && !correctionIntent && !activeTarget && !asksAddition && !requestedTime && !foodReference && targetEntryId == null
+    && Array.isArray(items) && items.length > 0
+    && items.every((item) => validFoodItem(item) && item.targetItemId == null
+      && (item.quantityGrams != null || hasExplicitVolume(item)));
+}
+
 function parseDeclaredFoodLine(description) {
   const [name, quantityText, macroText, ...extra] = String(description || '').split('|').map((part) => part.trim());
   const quantity = quantityText?.match(/^cantidad consumida:\s*(\d+(?:[.,]\d+)?)\s*g$/i);
@@ -1064,6 +1073,14 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
         ? `Alimentos de la comida de las ${sourceTime}: ${candidates}. ¿Cuál debo reutilizar?`
         : `No encontré una comida guardada a las ${sourceTime} para reutilizar sus macros. Confirma la hora o indica los macros del alimento.`;
     }
+    if (shouldSkipFoodSelectionQuestion({
+      question: clarification, items, correctionIntent, activeTarget, asksAddition, requestedTime, foodReference,
+      targetEntryId: entry.targetEntryId ?? saved.targetEntryId,
+    })) {
+      clarification = null;
+      result.action = 'new';
+      result.targetEntryId = null;
+    }
     if (isQuantityQuestion(saved.question) && pendingMasses.length > 1 && items.some((item) => item.quantityGrams == null)) {
       const names = pendingFoodItems.filter((item) => item.quantityGrams == null).map((item) => item.name).join(', ');
       clarification = `Mencionaste varias cantidades (${pendingMasses.join(' g, ')} g). Indica cuál corresponde a cada alimento${names ? `: ${names}` : ''}, por ejemplo “lentejas 150g”.`;
@@ -1302,4 +1319,4 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
   }
 }
 
-module.exports = { applyExplicitGrams, applyExplicitQuantities, applyFoodMacroReferences, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, clearFoodChatHistory, confirmedNutritionDateAnswer, deleteFoodEntry, explicitMassGrams, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, knownFoodsShortcut, localDateTimeToUtc, needsSelectedNutritionDateConfirmation, normalizeFoodReply, numberVisibleFoodMeals, parseDeclaredFoodShortcut, parseFoodReferenceTime, parseFoodReply, parseFoodTime, pendingFoodItemSql, readFoodEntries, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, saveFoodEntry, selectedNutritionDateAnswer, usedFoodWebSearch, validateFoodEntry, validFoodItem };
+module.exports = { applyExplicitGrams, applyExplicitQuantities, applyFoodMacroReferences, applyPreviewQuantityEdits, clearFoodChatHistory, confirmedNutritionDateAnswer, deleteFoodEntry, explicitMassGrams, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, knownFoodsShortcut, localDateTimeToUtc, needsSelectedNutritionDateConfirmation, normalizeFoodReply, numberVisibleFoodMeals, parseDeclaredFoodShortcut, parseFoodReferenceTime, parseFoodReply, parseFoodTime, pendingFoodItemSql, readFoodEntries, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, saveFoodEntry, selectedNutritionDateAnswer, shouldSkipFoodSelectionQuestion, usedFoodWebSearch, validateFoodEntry, validFoodItem };
