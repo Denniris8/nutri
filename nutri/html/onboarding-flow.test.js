@@ -318,7 +318,7 @@ test('dashboard has responsive calendar and More exposes editable forms and acco
   assert.match(css, /grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.more-actions\s*\{\s*grid-template-columns:\s*1fr;/);
   assert.match(html, /id="accountHeightCm"/);
-  for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics']) assert.match(html, new RegExp(`id="${id}"`));
+  for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics', 'progressAdherence', 'progressTrainingConsistency']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /id="progressBiometricsCharts"/);
   assert.match(html, /id="progressRangeCaption"/);
   assert.match(js, /la línea conecta lecturas observadas/i);

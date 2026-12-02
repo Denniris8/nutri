@@ -839,3 +839,5 @@
 - 2026-12-01 23:11 CST — Versión PATCH 0.1.95 para las mejoras del registro de comidas.
 - 2026-12-02 09:19 CST — Evita la aclaración redundante «qué alimentos guardar o actualizar» cuando la entrada ya contiene alimentos y cantidades completas; conserva preguntas de cantidad, corrección o destino ambiguo. Sin pruebas ejecutadas.
 - 2026-12-02 09:20 CST — Versión PATCH 0.1.96 para el commit de la corrección del flujo de comidas.
+- 2026-12-02 11:01 CST — Progreso: agregado indicador de adherencia promedio calórica con cobertura, tendencia de peso con todas las mediciones y promedio móvil de tres lecturas, y frecuencia media semanal de entrenamientos con separación manual/dispositivo. Actualizada prueba estructural; no ejecutada.
+- 2026-12-02 11:05 CST — Versión PATCH 0.1.97 para el commit de mejoras de Progreso.

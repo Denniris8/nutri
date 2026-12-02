@@ -2715,7 +2715,8 @@ async function loadBiometricTrends(days, end) {
     const format = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
     container.replaceChildren();
     for (const [label, key, unit] of fields) {
-      const points = recent.map((record, index) => ({
+      const sourceRecords = key === 'weightKg' ? periodRecords.slice().reverse() : recent;
+      const points = sourceRecords.map((record, index) => ({
         index, date: String(record.measuredAt || '').slice(0, 10), value: record[key] == null || record[key] === '' ? null : Number(record[key]), source: record.source,
       })).filter((point) => Number.isFinite(point.value) && point.date);
       if (!points.length) continue;
@@ -2727,11 +2728,11 @@ async function loadBiometricTrends(days, end) {
       chart.setAttribute('viewBox', '0 0 320 112');
       chart.setAttribute('class', 'biometric-trend-chart');
       chart.setAttribute('role', 'img');
-      chart.setAttribute('aria-label', `${label}, ${points.length} mediciones en los últimos ${recent.length} registros; unidad ${unit}`);
+      chart.setAttribute('aria-label', `${label}, ${points.length} mediciones en el periodo; unidad ${unit}`);
       const values = points.map((point) => point.value);
       const min = Math.min(...values);
       const max = Math.max(...values);
-      const x = (index) => 12 + index * (296 / Math.max(recent.length - 1, 1));
+      const x = (index) => 12 + index * (296 / Math.max(sourceRecords.length - 1, 1));
       const y = (value) => 68 - (max === min ? 0 : (value - min) / (max - min) * 48);
       for (let index = 1; index < points.length; index++) {
         const line = document.createElementNS(chart.namespaceURI, 'line');
@@ -2740,6 +2741,26 @@ async function loadBiometricTrends(days, end) {
         line.setAttribute('x2', x(points[index].index));
         line.setAttribute('y2', y(points[index].value));
         chart.append(line);
+      }
+      if (key === 'weightKg' && points.length >= 3) {
+        const averages = points.map((point, index) => index < 2 ? null : points.slice(index - 2, index + 1).reduce((sum, item) => sum + item.value, 0) / 3);
+        for (let index = 2; index < points.length; index++) {
+          const circle = document.createElementNS(chart.namespaceURI, 'circle');
+          circle.setAttribute('cx', x(points[index].index));
+          circle.setAttribute('cy', y(averages[index]));
+          circle.setAttribute('r', '3');
+          circle.setAttribute('class', 'weight-moving-average');
+          chart.append(circle);
+        }
+        for (let index = 3; index < points.length; index++) {
+          const line = document.createElementNS(chart.namespaceURI, 'line');
+          line.setAttribute('x1', x(points[index - 1].index));
+          line.setAttribute('y1', y(averages[index - 1]));
+          line.setAttribute('x2', x(points[index].index));
+          line.setAttribute('y2', y(averages[index]));
+          line.setAttribute('class', 'weight-moving-average');
+          chart.append(line);
+        }
       }
       for (const point of points) {
         const circle = document.createElementNS(chart.namespaceURI, 'circle');
@@ -2757,12 +2778,12 @@ async function loadBiometricTrends(days, end) {
       }
       const details = document.createElement('p');
       details.className = 'biometric-trend-values';
-      details.textContent = points.map((point) => `${point.date}: ${format.format(point.value)} ${unit} (${point.source === 'bia' ? 'BIA' : 'manual'})`).join(' · ');
+      details.textContent = `${points.map((point) => `${point.date}: ${format.format(point.value)} ${unit} (${point.source === 'bia' ? 'BIA' : 'manual'})`).join(' · ')}${key === 'weightKg' && points.length >= 3 ? ' · Línea adicional: promedio móvil de 3 mediciones.' : ''}`;
       card.append(title, chart, details);
       container.append(card);
     }
     if (!container.childElementCount) container.textContent = 'Aún no hay mediciones biométricas disponibles.';
-    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando ${recent.length} de ${periodRecords.length} mediciones del ${start} al ${end} (máximo 5); la línea conecta lecturas observadas, sin interpolar. El espaciado representa el orden de registros, no el tiempo transcurrido; cada lectura indica su fuente.`;
+    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando hasta 5 registros para cada métrica y todas las mediciones de peso (${periodRecords.filter((record) => record.weightKg != null).length}) del ${start} al ${end}; el promedio móvil usa 3 lecturas observadas y no interpola faltantes. El espaciado representa el orden de registros; cada lectura indica su fuente.`;
   } catch {
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
     container.textContent = 'No se pudieron cargar los registros biométricos.';
@@ -2875,6 +2896,10 @@ async function loadProgressNutrition() {
         : 'No hay metas numéricas para comparar en el plan que cubrió todo el periodo.';
     }
     document.querySelector('#progressNutritionCaption').textContent = `Promedio calculado solo con ${nutrition.current.completeDays} de ${days} días con macros completos. Incluye macros estimados; los días faltantes no cuentan como cero.`;
+    const adherence = document.querySelector('#progressAdherence');
+    if (adherence) adherence.textContent = !nutrition.goals || nutrition.goals.kcal <= 0 || nutrition.current.kcal == null
+      ? `Adherencia calórica no disponible; cobertura: ${nutrition.current.completeDays} días completos de ${days}.`
+      : `Adherencia promedio: la ingesta media equivale al ${format.format(nutrition.current.kcal / nutrition.goals.kcal * 100)}% de la meta calórica, con ${nutrition.current.completeDays} días completos de ${days}; no representa días individuales dentro del objetivo.`;
     const current = nutrition.current;
     const previous = nutrition.previous;
     summaryChart.replaceChildren();
@@ -2913,7 +2938,15 @@ async function loadProgressNutrition() {
     ];
     activityMetrics.replaceChildren(...activityRows.map(([label, amount, prior, unit], index) => metric(label, amount == null ? 'Sin registros' : `${format.format(amount)} ${unit}`, index === 0
       ? `${activity.current.stepDays} de ${days} días con lectura; anterior: ${activity.previous.stepDays} de ${days} días. Promedio solo sobre días con datos.`
-      : `Periodo anterior: ${prior == null ? 'sin registros' : `${format.format(prior)} ${unit}`}`)));
+       : `Periodo anterior: ${prior == null ? 'sin registros' : `${format.format(prior)} ${unit}`}`)));
+    const consistency = document.querySelector('#progressTrainingConsistency');
+    if (consistency) {
+      consistency.replaceChildren(metric(
+        'Frecuencia media de entrenamiento',
+        `${format.format(activity.current.trainingSessions / (days / 7))} sesiones/semana`,
+        `${activity.current.trainingSessions} sesiones registradas en ${days} días; manuales: ${activity.current.manualSessions}, dispositivo: ${activity.current.deviceSessions}. El promedio no implica que haya entrenado cada semana.`,
+      ));
+    }
     activityChart.replaceChildren();
     const chartLegend = document.createElement('p');
     chartLegend.className = 'progress-chart-legend';
