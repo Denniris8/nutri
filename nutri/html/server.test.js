@@ -649,6 +649,9 @@ test('food request disables web tools after the server confirms generic authoriz
   assert.deepEqual(sent.tools, {});
   assert.equal(JSON.parse(sent.parts[0].text).genericEstimateApproved, true);
   assert.match(sent.system, /`genericEstimateApproved:true`/);
+  assert.match(sent.system, /una cantidad pesada.*nunca equivalen a esa autorización/i);
+  assert.match(sent.system, /no consulta Open Food Facts ni USDA/i);
+  assert.match(sent.system, /macros por 100 g.*`per_100g`/);
 });
 
 test('the canonical food prompt is sent only with the first message of each session', async () => {

@@ -191,7 +191,7 @@ test('registra leche y whey con cantidades del mensaje tras respuesta inválida 
   assert.match(insert, /111,111,9,12,3\)/i);
 });
 
-test('orquesta el registro simulado de salchicha, tortillas y huevo y comprueba cantidades escritas en SQL', async () => {
+test('porciones pesadas no autorizan estimaciones: identifica, exige websearch y conserva los gramos del usuario', async () => {
   const description = sausageEggDescription;
   // Macros en cero: valores sintéticos para probar el flujo, no datos nutricionales.
   const itemSpecs = [
@@ -242,17 +242,40 @@ test('orquesta el registro simulado de salchicha, tortillas y huevo y comprueba 
         analysisCalls += 1;
         const context = JSON.parse(body.parts[0].text);
         assert.equal(context.description, sausageEggDescription);
-        assert.equal(context.foodIdentificationFirstPass, undefined);
-        assert.equal(context.genericEstimateApproved, true);
-        assert.equal(body.tools.websearch, undefined);
+        assert.notEqual(context.genericEstimateApproved, true);
+        if (analysisCalls === 1) {
+          assert.equal(context.foodIdentificationFirstPass, true);
+          assert.equal(body.tools.websearch, undefined);
+          return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
+            action: 'new', targetEntryId: null, clarificationQuestion: null,
+            items: itemSpecs.map(([name, quantity]) => ({
+              sourceText: name, name, quantityText: quantity, quantityGrams: null, macroBasis: 'per_100g',
+              macroStatus: 'pendiente', macroSource: 'pendiente', sourceName: null, sourceUrl: null, sourceQuote: null,
+              macros: { energyKcal: null, proteinG: null, carbohydrateG: null, fatG: null },
+            })),
+          }) }] } };
+        }
+        assert.equal(context.foodIdentificationFirstPass, false);
+        assert.equal(body.tools.websearch, true);
+        if (analysisCalls === 2) {
+          return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
+            action: 'new', targetEntryId: null, clarificationQuestion: null,
+            items: itemSpecs.map(([name, quantity, quantityGrams, energyKcal, proteinG, carbohydrateG, fatG]) => ({
+              sourceText: name, name, quantityText: quantity, quantityGrams, macroBasis: 'per_100g',
+              macroStatus: 'estimado', macroSource: 'opencode_estimado',
+              sourceName: null, sourceUrl: null, sourceQuote: null,
+              macros: { energyKcal, proteinG, carbohydrateG, fatG },
+            })),
+          }) }] } };
+        }
         return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
           action: 'new', targetEntryId: null, clarificationQuestion: null,
           items: itemSpecs.map(([name, quantity, quantityGrams, energyKcal, proteinG, carbohydrateG, fatG]) => ({
-            sourceText: name, name, quantityText: quantity, quantityGrams, macroBasis: 'per_portion', macroStatus: 'estimado', macroSource: 'opencode_estimado',
+            sourceText: name, name, quantityText: quantity, quantityGrams, macroBasis: 'per_100g', macroStatus: 'estimado', macroSource: 'opencode_estimado',
             sourceName: null, sourceUrl: null, sourceQuote: null,
             macros: { energyKcal, proteinG, carbohydrateG, fatG },
           })),
-        }) }] } };
+        }) }, { type: 'tool', tool: 'websearch', state: { title: 'Web Search', status: 'completed' } }] } };
       }
       if (method === 'DELETE') return { status: 204, data: {} };
       throw new Error(`Unexpected OpenCode request: ${method} ${path}`);
@@ -268,7 +291,7 @@ test('orquesta el registro simulado de salchicha, tortillas y huevo y comprueba 
   }));
 
   assert.equal(responseBody.state, 'completado');
-  assert.equal(analysisCalls, 1);
+  assert.equal(analysisCalls, 3);
   assert.equal(responseBody.records[0].items.length, 3);
   assert.deepEqual(responseBody.records[0].items.map(({ name, quantityGrams }) => [name, quantityGrams]), [
     ['Salchicha Recreo Kit', 30], ['Tortillas de maíz', 100], ['Huevo revuelto cocido (6 claras, 2 yemas)', 205],

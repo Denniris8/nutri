@@ -496,6 +496,7 @@ function explicitFoodMeasures(descriptions) {
         const value = Number(match[1].replace(',', '.'));
         const unit = match[2].toLowerCase();
         const context = segment.replace(/^\s*(?:usuario|asistente):\s*/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+        if (/\b(?:menos|resta|descuenta|descontando)\b/.test(context)) continue;
         if (Number.isFinite(value) && value > 0) measures.push({ value, unit, segment: context });
       }
     }
@@ -518,9 +519,7 @@ function applyExplicitQuantities(items, descriptions, allowUniqueMass = false) {
     contextTerms: measure.contexts.map(terms),
   }));
   for (const item of items) {
-    if (!item || item.quantityGrams != null || hasExplicitVolume(item)) continue;
-    const directMass = explicitFoodMasses(item.quantityText);
-    if (directMass.length === 1) { item.quantityGrams = directMass[0]; continue; }
+    if (!item || hasExplicitVolume(item)) continue;
     const nameTerms = terms(item.name);
     const sourceTerms = terms(item.sourceText);
     const matches = measureGroups.map((measure) => ({ ...measure, score: Math.max(...measure.contextTerms.map((contextTerms) => {
@@ -535,7 +534,8 @@ function applyExplicitQuantities(items, descriptions, allowUniqueMass = false) {
         item.quantityGrams = best.value * (/^(?:kg|kilogramos?)$/.test(best.unit) ? 1000 : 1);
         item.quantityText = `${item.quantityGrams} g`;
       }
-    } else if (allowUniqueMass && items.filter((candidate) => candidate?.quantityGrams == null && !hasExplicitVolume(candidate)).length === 1) {
+    } else if (item.quantityGrams == null && allowUniqueMass
+      && items.filter((candidate) => candidate?.quantityGrams == null && !hasExplicitVolume(candidate)).length === 1) {
       const masses = [...new Set(measures.filter((measure) => /^(?:kg|kilogramos?|gr|g|gramos?)$/.test(measure.unit)).map((measure) => measure.value * (/^(?:kg|kilogramos?)$/.test(measure.unit) ? 1000 : 1)))];
       if (masses.length === 1) { item.quantityGrams = masses[0]; item.quantityText = `${masses[0]} g`; }
     }
@@ -861,10 +861,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     let conversationMessages;
     const readConversation = () => conversationMessages ??= readFoodConversationMessages({ entryId, dbQuery });
     const declaredReply = parseDeclaredFoodShortcut(modelDescription);
-    const multipleExplicitMasses = !saved.question && !declaredReply
-      && explicitFoodMasses(modelDescription).length >= 2;
-    const genericEstimateApproved = multipleExplicitMasses
-      || hasGenericEstimateApproval(await readConversation(), saved.question, entry.descripcion);
+    const genericEstimateApproved = hasGenericEstimateApproval(await readConversation(), saved.question, entry.descripcion);
     const asksTimeChoice = /Hay varias comidas a esa hora|¿Te refieres a las .*a\. m\. o p\. m\./i.test(saved.question || '');
     const priorUserText = asksTimeChoice || asksSelectedDateConfirmation ? (await readConversation()).filter((message) => message.role === 'user').map((message) => message.content).join('\n') : '';
     const parsedFoodReference = parseFoodReferenceTime(entry.descripcion) || parseFoodReferenceTime(saved.description);
@@ -1003,12 +1000,19 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
         requestArgs.foodIdentificationFirstPass = false;
         requestArgs.knownFoodCandidates = openFoodFactsProducts;
         traceFoodSession(trace, 'web_resolution_started', { unresolvedCount: result.items.filter(needsSource).length });
-        parts = await requestFoodWithSessionRecovery({
-          ...requestArgs, retryFeedback: 'No consultes Open Food Facts ni USDA. Conserva macros y procedencia de los candidatos de historial solo si el alimento coincide exactamente. Usa únicamente websearch para los alimentos sin candidato local. Si el snippet no identifica exactamente el alimento o no contiene todos los macros, estima macros típicos razonables como opencode_estimado; no solicites permiso, no simules haber abierto la página ni inventes citas.',
-        });
+        const sourceRequest = 'Open Food Facts y USDA están desactivados: no los consultes. Conserva macros y procedencia de candidatos locales solo si coinciden exactamente. Para cada alimento sin candidato local, invoca websearch antes de estimar. Usa resultados únicamente si identifican exactamente alimento, variante y preparación y muestran los cuatro macros con su base; si no, usa macroSource opencode_estimado, macroStatus estimado, sin cita ni fuente inventada. No preguntes por gramos que el usuario ya indicó.';
+        parts = await requestFoodWithSessionRecovery({ ...requestArgs, retryFeedback: sourceRequest });
         webSearchUsed ||= usedFoodWebSearch(parts);
         stage = 'parse';
         result = parseReply(parts);
+        if (!webSearchUsed) {
+          parts = await requestFoodWithSessionRecovery({
+            ...requestArgs,
+            retryFeedback: `${sourceRequest} La respuesta anterior no ejecutó la búsqueda. Realiza ahora la llamada a websearch; después devuelve el objeto JSON completo.`,
+          });
+          webSearchUsed ||= usedFoodWebSearch(parts);
+          result = parseReply(parts);
+        }
       }
     } else if (foodIdentificationFirstPass && !result?.clarificationQuestion) {
       requestArgs.allowWebSearch = true;

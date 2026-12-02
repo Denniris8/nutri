@@ -101,6 +101,14 @@ test('assigns contextual quantities to the matching foods', () => {
   assert.deepEqual(items.map(({ quantityGrams }) => quantityGrams), [150, 200]);
 });
 
+test('server quantity from the user overrides a conflicting model quantity', () => {
+  const [item] = applyExplicitGrams([
+    { name: 'pollo', sourceText: 'pollo', quantityGrams: 130, quantityText: '130 g' },
+  ], 'pollo 150 g');
+  assert.equal(item.quantityGrams, 150);
+  assert.equal(item.quantityText, '150 g');
+});
+
 test('flags macro values that exceed physical or 4-4-9 plausibility bounds', () => {
   const issues = foodItemIssues({
     name: 'Alimento', sourceText: 'Alimento 100 g', macroBasis: 'per_portion', macroStatus: 'declarado', macroSource: 'declarado_usuario',
