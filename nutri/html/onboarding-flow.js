@@ -2120,6 +2120,17 @@ let foodRequestId = '';
 let foodTargetEntryId = null;
 let foodPending = false;
 let foodPreviewEdits = [];
+let foodPendingQuestion = '';
+function updateFoodButtonLabel() {
+  const label = document.querySelector('#foodButtonLabel');
+  if (!label) return;
+  const typed = document.querySelector('#foodDescription').value.trim() || foodPreviewEdits.length;
+  label.textContent = foodPending ? 'Ver análisis en curso'
+    : foodSessionReady && typed ? 'Continuar texto sin enviar'
+    : foodSessionReady && foodPendingQuestion ? `Responder: ${foodPendingQuestion.length > 90 ? `${foodPendingQuestion.slice(0, 89)}…` : foodPendingQuestion}`
+    : foodSessionReady && foodOpenCodeSessionActive ? 'Continuar borrador de comida'
+    : 'Registrar comida';
+}
 let foodSessionReady = false;
 let foodSessionPreparing = false;
 let foodOpenCodeSessionActive = false;
@@ -2175,6 +2186,7 @@ function appendFoodChatMessage(role, content) {
 }
 
 function renderFoodChat(messages, previewItems = [], question = null) {
+  foodPendingQuestion = question || '';
   const chat = document.querySelector('#foodChatMessages');
   chat.replaceChildren();
   const thread = document.querySelector('#foodChatThread');
@@ -2196,7 +2208,23 @@ function renderFoodPreview(items = []) {
   const previewItems = Array.isArray(items) ? items : [];
   foodPreviewEdits = [];
   if (!previewItems.length) return;
-  const edits = new Map();
+  const fields = [];
+  const apply = document.createElement('button');
+  apply.type = 'button';
+  apply.className = 'button-muted';
+  apply.disabled = true;
+  apply.textContent = 'Aplicar cambios';
+  const update = () => {
+    foodPreviewEdits = fields.filter(({ item, name, quantity, originalQuantity }) =>
+      name.value.trim() !== item.name || quantity.value.trim() !== originalQuantity)
+      .map(({ item, name, quantity, originalQuantity }) => ({
+        originalName: item.name, originalSourceText: item.sourceText || item.name, originalQuantityText: originalQuantity,
+        name: name.value.trim(), quantityText: quantity.value.trim(),
+      }));
+    apply.disabled = !foodPreviewEdits.length;
+    apply.textContent = `Aplicar ${foodPreviewEdits.length} cambio${foodPreviewEdits.length === 1 ? '' : 's'}`;
+  };
+  apply.addEventListener('click', () => void submitFoodMessage());
   const preview = document.createElement('section');
   preview.className = 'food-chat-preview';
   preview.setAttribute('aria-label', 'Vista previa editable de alimentos');
@@ -2223,48 +2251,13 @@ function renderFoodPreview(items = []) {
     nutrition.textContent = Number.isFinite(macros.energyKcal)
       ? `${macros.energyKcal} kcal · P ${macros.proteinG ?? '—'} g · C ${macros.carbohydrateG ?? '—'} g · G ${macros.fatG ?? '—'} g`
       : '';
-    const edit = document.createElement('button');
-    edit.type = 'button';
-    edit.className = 'button-muted';
-    edit.textContent = 'Usar cambios';
-    edit.addEventListener('click', () => {
-      const newName = name.value.trim();
-      const newQuantity = quantity.value.trim();
-      if (!newName || !newQuantity) {
-        document.querySelector('#foodEntryFeedback').textContent = 'Indica el alimento y su cantidad para aplicar la edición.';
-        return;
-      }
-      const originalQuantity = (item.quantityText || (item.quantityGrams != null ? `${item.quantityGrams} g` : '')).trim();
-      if (newName === (item.name || '').trim() && newQuantity === originalQuantity) {
-        if (!edits.has(item)) {
-          document.querySelector('#foodEntryFeedback').textContent = 'No hay cambios en este alimento.';
-          return;
-        }
-        edits.delete(item);
-      } else {
-        edits.set(item, { name: newName, quantity: newQuantity });
-      }
-      foodPreviewEdits = [...edits].map(([original, change]) => ({
-        originalName: original.name || '', originalSourceText: original.sourceText || original.name || '',
-        originalQuantityText: original.quantityText || (original.quantityGrams == null ? '' : `${original.quantityGrams} g`),
-        name: change.name, quantityText: change.quantity,
-      }));
-      const description = document.querySelector('#foodDescription');
-      const corrections = [...edits].map(([original, change]) => {
-        const oldQuantity = original.quantityText || (original.quantityGrams == null ? 'sin cantidad' : `${original.quantityGrams} g`);
-        return `alimento «${original.name || original.sourceText}» (${original.sourceText || original.name}, cantidad original «${oldQuantity}») → «${change.name}», cantidad «${change.quantity}»`;
-      });
-      description.value = edits.size
-        ? `Correcciones de la vista previa: ${corrections.join('; ')}.`
-        : '';
-      document.querySelector('#foodEntryFeedback').textContent = edits.size
-        ? 'Revisa y envía todas las correcciones para actualizar la vista previa.'
-        : 'No hay cambios en la vista previa.';
-      description.focus();
-    });
-    row.append(name, quantity, status, edit, nutrition);
+    fields.push({ item, name, quantity, originalQuantity: quantity.value.trim() });
+    name.addEventListener('input', update);
+    quantity.addEventListener('input', update);
+    row.append(name, quantity, status, nutrition);
     preview.append(row);
   }
+  preview.append(apply);
   chat.append(preview);
   scrollChatToLatest(chat);
 }
@@ -2307,7 +2300,7 @@ document.querySelector('#registerFoodButton')?.addEventListener('click', (event)
 async function openFoodComposer(trigger, correction = null) {
   await calendarDayReady;
   foodTrigger = trigger;
-  const keepComposer = foodSessionReady && (foodOpenCodeSessionActive || foodTargetEntryId ||
+  const keepComposer = foodSessionReady && (foodOpenCodeSessionActive || foodPreviewEdits.length || foodTargetEntryId ||
     document.querySelector('#foodDescription').value.trim() || document.querySelector('#foodChatMessages')?.querySelector('[data-role="user"]'));
   if (keepComposer || foodPending || foodSessionPreparing) {
     if (!foodDialog.open) foodDialog.showModal();
@@ -2362,12 +2355,13 @@ async function openFoodComposer(trigger, correction = null) {
     notifyApp(feedback.textContent, 'error');
   } finally {
     if (generation === foodSessionGeneration) foodSessionPreparing = false;
+    updateFoodButtonLabel();
     foodLoading.hidden = true;
     foodChatThread.hidden = !document.querySelector('#foodChatMessages').children.length;
     saveButton.disabled = !foodSessionReady;
   }
 }
-function closeFoodDialog() { foodDialog.close(); }
+function closeFoodDialog() { updateFoodButtonLabel(); foodDialog.close(); }
 async function discardFoodDraft() {
   const description = document.querySelector('#foodDescription');
   const saveButton = document.querySelector('#saveFoodButton');
@@ -2392,6 +2386,7 @@ async function discardFoodDraft() {
     foodOpenCodeSessionActive = false;
     description.value = '';
     foodPreviewEdits = [];
+    updateFoodButtonLabel();
     foodDialog.close();
     notifyApp('Borrador descartado.', 'success');
   } catch (error) {
@@ -2430,9 +2425,15 @@ async function submitFoodMessage(retry = null) {
   const foodLoading = document.querySelector('#foodLoading');
   const registerFoodButton = document.querySelector('#registerFoodButton');
   const description = document.querySelector('#foodDescription');
-  retry?.button.remove();
-  const text = retry?.text || description.value.trim();
+  if (!retry && foodPreviewEdits.some((edit) => !edit.name || !edit.quantityText)) {
+    notifyApp('Completa el alimento y su cantidad antes de enviar los cambios.', 'error'); return;
+  }
+  const corrections = foodPreviewEdits.map((edit) =>
+    `Corregir «${edit.originalName}» (${edit.originalQuantityText || 'sin cantidad'}) a «${edit.name}», ${edit.quantityText}.`);
+  const text = retry?.text || [description.value.trim(), ...corrections].filter(Boolean).join('\n');
   if (!text) return;
+  if (text.length > 5000) { notifyApp('El mensaje con las correcciones supera los 5000 caracteres.', 'error'); return; }
+  retry?.button.remove();
   const audioReady = unlockFoodAudio();
   const message = foodTargetEntryId && !foodOpenCodeSessionActive ? `Corrige esta comida: ${text}` : text;
   const body = retry?.body || { requestId: foodRequestId, fecha: foodDate(), descripcion: message, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, targetEntryId: foodTargetEntryId, previewEdits: foodPreviewEdits, suppressNotification: true };
@@ -2440,6 +2441,7 @@ async function submitFoodMessage(retry = null) {
   let draftRestored = false;
   let resultNotificationHandled = false;
   foodPending = true;
+  updateFoodButtonLabel();
   description.value = '';
   description.disabled = true;
   const pendingMessage = retry?.pendingMessage || appendFoodChatMessage('user', text);
@@ -2590,6 +2592,7 @@ async function submitFoodMessage(retry = null) {
     if (!progressFinalized) finishFoodProgress('Solicitud finalizada.');
     if (!progressMessage.isConnected) placeProgressAfterLatestUserMessage(document.querySelector('#foodChatMessages'), progressMessage);
     foodPending = false;
+    updateFoodButtonLabel();
     foodLoading.hidden = true;
     document.querySelector('#foodChatThread').hidden = !document.querySelector('#foodChatMessages').children.length;
     registerFoodButton.setAttribute('aria-busy', 'false');
@@ -3240,10 +3243,96 @@ function renderMacroCards(records) {
 }
 
 const repeatDialog = document.querySelector('#repeatFoodDialog');
+const foodMacroKeys = ['energyKcal', 'proteinG', 'carbohydrateG', 'fatG'];
+function foodMacroSummary(values) {
+  if (values.some((value) => !Number.isFinite(value))) return 'Total no disponible: falta una cantidad o referencia nutricional.';
+  const [energy, protein, carbs, fat] = values.map((value) => new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 }).format(value));
+  return `${energy} kcal · Proteína ${protein} g · Carbohidratos ${carbs} g · Grasa ${fat} g`;
+}
+const labelForm = document.querySelector('#foodLabelForm');
+function labelServing() {
+  const fields = labelForm.elements;
+  const perPortion = fields.basis.value === 'portion';
+  fields.portion.disabled = !perPortion;
+  fields.portion.required = perPortion;
+  fields.portion.parentElement.hidden = !perPortion;
+  const base = perPortion ? fields.portion.valueAsNumber : 100;
+  const grams = fields.grams.valueAsNumber;
+  const values = foodMacroKeys.map((key) => {
+    const declared = fields[key].valueAsNumber;
+    return base > 0 && grams > 0 && declared >= 0 ? Number((declared * grams / base).toFixed(2)) : NaN;
+  });
+  labelForm.querySelector('output').textContent = foodMacroSummary(values);
+  return values;
+}
+labelForm?.addEventListener('input', labelServing);
+labelForm?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!foodSessionReady || foodPending) { notifyApp('Espera a que el compositor esté disponible.', 'info'); return; }
+  const name = labelForm.elements.food.value.trim();
+  const values = labelServing();
+  if (!name || name.includes('|') || !values.every(Number.isFinite)) { notifyApp('Revisa el nombre, la porción y los valores de la etiqueta.', 'error'); return; }
+  const [energy, protein, carbs, fat] = values;
+  const line = `${name} | cantidad consumida: ${labelForm.elements.grams.valueAsNumber} g | ${energy} kcal; ${protein} g proteínas; ${carbs} g carbohidratos; ${fat} g grasas`;
+  const description = document.querySelector('#foodDescription');
+  const text = [description.value.trim(), line].filter(Boolean).join('\n');
+  if (text.length > description.maxLength) { notifyApp('La etiqueta supera el largo disponible del mensaje.', 'error'); return; }
+  description.value = text;
+  labelForm.reset();
+  labelServing();
+  document.querySelector('#foodLabelPanel').open = false;
+  description.focus();
+  updateFoodButtonLabel();
+});
+
+let historySearchId = 0;
+document.querySelector('#foodHistoryForm')?.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const searchId = ++historySearchId;
+  const query = event.currentTarget.elements.query.value.trim();
+  const list = document.querySelector('#foodHistoryResults');
+  list.textContent = 'Buscando comidas…';
+  try {
+    const response = await fetch(`/api/food-entries?buscar=${encodeURIComponent(query)}`, { credentials: 'same-origin' });
+    if (!response.ok) throw new Error();
+    const { meals } = await response.json();
+    if (searchId !== historySearchId) return;
+    list.textContent = meals.length ? 'Coincidencias más recientes (hasta 20):' : 'No se encontraron comidas.';
+    for (const meal of meals) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button-muted';
+      button.textContent = `${meal.fecha} · ${meal.ingredients} · Repetir`;
+      list.append(button);
+      button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          const day = await fetch(`/api/food-entries?fecha=${encodeURIComponent(meal.fecha)}`, { credentials: 'same-origin' });
+          if (!day.ok) throw new Error();
+          const record = (await day.json()).records.find((item) => String(item.id) === meal.id && item.state === 'completado');
+          if (!record?.items.length) throw new Error();
+          if (foodDialog.open && searchId === historySearchId && !repeatDialog.open) openRepeatFood(record);
+        } catch { notifyApp('No se pudo abrir esa comida. Actualiza la búsqueda.', 'error'); }
+        finally { button.disabled = false; }
+      });
+    }
+  } catch { if (searchId === historySearchId) list.textContent = 'No se pudo buscar en el historial.'; }
+});
 const repeatForm = document.querySelector('#repeatFoodForm');
 let repeatSource;
 let repeatRequestId;
 let repeatSaving = false;
+function renderRepeatTotals() {
+  const inputs = document.querySelectorAll('#repeatFoodItems input');
+  const totals = foodMacroKeys.map((key) => repeatSource.items.reduce((sum, item, index) => {
+    const input = inputs[index];
+    const base = item.basis === 'per_100g' ? 100 : Number(item.quantityGrams);
+    const factor = input.disabled ? 1 : base > 0 && input.validity.valid ? input.valueAsNumber / base : NaN;
+    return sum + (item[key] == null ? NaN : Number((item[key] * factor).toFixed(2)));
+  }, 0));
+  document.querySelector('#repeatFoodTotals').textContent = `Total de la copia: ${foodMacroSummary(totals)}`;
+}
+document.querySelector('#repeatFoodItems')?.addEventListener('input', renderRepeatTotals);
 function openRepeatFood(record) {
   repeatSource = record;
   repeatRequestId = createFoodRequestId();
@@ -3265,6 +3354,7 @@ function openRepeatFood(record) {
     label.append(input);
     list.append(label);
   }
+  renderRepeatTotals();
   repeatDialog.showModal();
 }
 document.querySelector('#cancelRepeatFood')?.addEventListener('click', () => { if (!repeatSaving) repeatDialog.close(); });

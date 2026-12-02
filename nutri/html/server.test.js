@@ -442,6 +442,12 @@ test('food day query returns only authenticated user records for the selected da
     const listSql = queries.find((sql) => sql.includes("SELECT 'records';"));
     assert.match(listSql, /e\.usuario_id=27/);
     assert.doesNotMatch(listSql, /999/);
+    const history = await fetch(`${base}/api/food-entries?buscar=avena&userId=999`, { headers: { Cookie: cookie } });
+    assert.equal(history.status, 200);
+    assert.deepEqual((await history.json()).meals, []);
+    const searchSql = queries.find((sql) => sql.includes('GROUP_CONCAT') && sql.includes('LOCATE('));
+    assert.match(searchSql, /e\.usuario_id=27 AND e\.estado='completado'/);
+    assert.match(searchSql, /LIMIT 20/);
   });
 });
 

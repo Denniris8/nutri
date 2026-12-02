@@ -808,7 +808,21 @@ COMMIT;`);
       catch { authError(response, 503, 'No se pudo validar la sesión.'); return; }
       if (!claims) { authError(response, 401, 'La sesión expiró. Inicia sesión de nuevo.'); return; }
       if (request.method === 'GET') {
-        const date = new URL(request.url, 'http://localhost').searchParams.get('fecha');
+        const params = new URL(request.url, 'http://localhost').searchParams;
+        if (params.has('buscar')) {
+          const term = params.get('buscar').trim();
+          if (term.length < 2 || term.length > 100) { authError(response, 400, 'Escribe entre 2 y 100 caracteres.'); return; }
+          try {
+            const rows = await dbQuery(`SELECT JSON_OBJECT('id',CAST(e.id AS CHAR),'fecha',DATE_FORMAT(e.fecha_consumo,'%Y-%m-%d'),'ingredients',
+              (SELECT GROUP_CONCAT(CONCAT_WS(' · ',i.nombre_alimento,i.cantidad_texto) ORDER BY i.id SEPARATOR '; ') FROM registros_comida_items i WHERE i.registro_comida_id=e.id))
+              FROM registros_comidas e WHERE e.usuario_id=${claims.sub} AND e.estado='completado' AND EXISTS
+              (SELECT 1 FROM registros_comida_items i WHERE i.registro_comida_id=e.id AND (LOCATE(${textSql(term)},i.nombre_alimento)>0 OR LOCATE(${textSql(term)},e.descripcion_original)>0))
+              ORDER BY e.fecha_consumo DESC,e.creado_en DESC,e.id DESC LIMIT 20;`);
+            json(response, 200, { meals: rows.split(/\r?\n/).filter(Boolean).map((row) => JSON.parse(row)) });
+          } catch { authError(response, 503, 'No se pudo buscar en el historial.'); }
+          return;
+        }
+        const date = params.get('fecha');
         try { json(response, 200, { records: await readFoodEntries({ userId: claims.sub, fecha: date, dbQuery, textSql }) }); }
         catch (error) { authError(response, error.status || 503, error.status ? error.message : 'No se pudieron cargar las comidas.'); }
         return;

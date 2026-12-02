@@ -73,6 +73,8 @@ Comidas: el historial selecciona la última referencia completa por nombre sin l
 
 Comidas: el compositor se puede ocultar y reanudar durante el análisis. Desde una tarjeta completada, «Corregir» selecciona el registro original; «Repetir comida» abre una copia editable por gramaje y fecha. La API de comidas obtiene los macros y las fuentes del original en la cuenta autenticada y guarda la copia en una transacción sin consultar OpenCode.
 
+Desde «Registrar comida» se pueden convertir los valores de una etiqueta en un mensaje revisable o buscar platos propios por ingrediente y descripción (`GET /api/food-entries?buscar=...`). Los resultados abren el mismo formulario de repetición con totales de la copia. La vista previa del chat permite enviar varios cambios junto con la aclaración escrita; al ocultarla, el botón de entrada indica el estado de la conversación.
+
 El selector de día usa el historial del navegador para actualizar comidas, pasos y entrenamientos sin reiniciar el dashboard; conserva la navegación de página para sesiones diarias activas. «Planes creados» consulta los planes al desplegarse. Las alertas visibles se marcan mediante `POST /api/notifications/read` con IDs limitados a la cuenta autenticada.
 
 - `comportamiento-sesion-comidas.md`: contrato e instrucciones del agente para comidas.

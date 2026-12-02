@@ -835,3 +835,5 @@
 - 2026-12-01 15:52 CST — Versión PATCH 0.1.93 para el commit solicitado; el dashboard toma la versión desde `VERSION`.
 - 2026-12-01 17:23 CST — Comidas: pausa y descarte explícito, corrección desde tarjeta, confirmación según visibilidad y repetición con fecha y porciones editables. La copia conserva fuentes y usa el identificador de solicitud para reintentos. Sin migraciones ni pruebas ejecutadas.
 - 2026-12-01 17:27 CST — Versión PATCH 0.1.94 para las mejoras de registro de comidas.
+- 2026-12-01 23:09 CST — Registro de comidas: edición conjunta sin sobrescribir la aclaración, entrada por etiqueta, búsqueda del historial propio, estado del compositor al cerrarlo y totales al ajustar una copia. Sin migraciones ni pruebas ejecutadas.
+- 2026-12-01 23:11 CST — Versión PATCH 0.1.95 para las mejoras del registro de comidas.

@@ -498,6 +498,9 @@ details:not([open]) > .collapsible-summary::after { transform: rotate(-90deg); }
 .food-chat-thread { display: grid; max-height: min(34vh, 280px); gap: 8px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: var(--shape-md); background: var(--md-sys-color-surface-container-low); }
 .food-chat-thread[hidden] { display: none; }
 .food-chat-messages { display: grid; gap: 10px; padding: 2px; }
+.food-composer-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#foodLabelForm label[hidden] { display: none; }
+#foodHistoryResults { display: grid; gap: 6px; }
 .food-chat-preview { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 10px; background: var(--md-sys-color-surface-container); }
 .food-preview-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 0.7fr) auto auto; align-items: center; gap: 8px; }
 .food-preview-row input { min-width: 0; width: 100%; }

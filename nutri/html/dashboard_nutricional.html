@@ -60,7 +60,7 @@
           <h1 id="todayTitle" tabindex="-1">Objetivos nutricionales</h1>
         </div>
         <div class="quick-actions">
-          <button id="registerFoodButton" type="button" aria-busy="false">Registrar comida <span id="foodButtonLoading" class="assistant-thinking" aria-hidden="true" hidden></span></button>
+          <button id="registerFoodButton" type="button" aria-busy="false"><span id="foodButtonLabel">Registrar comida</span> <span id="foodButtonLoading" class="assistant-thinking" aria-hidden="true" hidden></span></button>
           <button id="addTrainingButton" class="button-training" type="button" aria-label="Guardar sesión de entrenamiento" title="Guardar sesión de entrenamiento" aria-busy="false">Registrar entrenamiento <span id="trainingButtonLoading" class="assistant-thinking" aria-hidden="true" hidden></span></button>
           <button id="createTrainingPlanButton" class="button-plan" type="button" aria-busy="false">Crear plan <span id="trainingPlanButtonLoading" class="assistant-thinking" aria-hidden="true" hidden></span></button>
           <button id="chefButton" type="button">Chef</button>
@@ -421,6 +421,26 @@
       <div><h2 id="registerFoodTitle">Registrar comida</h2></div>
       <button id="closeFoodDialog" class="icon-close" type="button" aria-label="Cerrar">×</button>
     </header>
+    <div class="food-composer-scroll">
+    <details class="more-form-body" id="foodHistoryPanel"><summary>Buscar en mis comidas anteriores</summary>
+      <form id="foodHistoryForm"><label>Alimento o descripción <input name="query" type="search" minlength="2" maxlength="100" required></label>
+        <button type="submit">Buscar comidas</button></form>
+      <div id="foodHistoryResults" aria-live="polite"></div>
+    </details>
+    <details class="more-form-body" id="foodLabelPanel"><summary>Registrar desde una etiqueta</summary>
+      <form id="foodLabelForm">
+        <label>Alimento <input name="food" maxlength="150" required></label>
+        <label>La etiqueta indica valores <select name="basis"><option value="100">por 100 g</option><option value="portion">por porción</option></select></label>
+        <label hidden>Gramos por porción <input name="portion" type="number" min="0.001" step="0.001" disabled></label>
+        <label>Gramos consumidos <input name="grams" type="number" min="0.001" max="9999999.999" step="0.001" required></label>
+        <label>Energía (kcal) <input name="energyKcal" type="number" min="0" step="any" required></label>
+        <label>Proteína (g) <input name="proteinG" type="number" min="0" step="any" required></label>
+        <label>Carbohidratos (g) <input name="carbohydrateG" type="number" min="0" step="any" required></label>
+        <label>Grasa (g) <input name="fatG" type="number" min="0" step="any" required></label>
+        <output aria-live="polite"></output>
+        <button type="submit">Añadir al mensaje para revisar</button>
+      </form>
+    </details>
     <form id="registerFoodForm" class="more-form-body">
       <div class="form-hints">
         <p class="hint">De preferencia, pesa los alimentos en báscula para obtener datos más precisos.</p>
@@ -439,6 +459,7 @@
         <button id="discardFoodButton" type="button" class="button-muted">Descartar borrador</button>
       </div>
     </form>
+    </div>
   </dialog>
 
   <dialog id="repeatFoodDialog" class="more-form-dialog" aria-labelledby="repeatFoodTitle">
@@ -446,6 +467,7 @@
     <form id="repeatFoodForm" class="more-form-body">
       <label>Guardar copia para el día <input id="repeatFoodDate" type="date" required></label>
       <div id="repeatFoodItems"></div>
+      <output id="repeatFoodTotals" aria-live="polite"></output>
       <p class="hint">Revisa las porciones. La comida original no se modifica.</p>
       <button type="submit">Confirmar y guardar copia</button>
       <button type="button" id="cancelRepeatFood" class="button-muted">Cancelar</button>
