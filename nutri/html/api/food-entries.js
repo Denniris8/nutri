@@ -13,9 +13,16 @@ function getFoodEntryProgress(userId, requestId) {
 function reportFoodProgress(userId, requestId, event) {
   const labels = {
     save_received: 'Validando solicitud…', entry_saved: 'Borrador guardado; preparando análisis…',
-    session_resolution_started: 'Preparando sesión de análisis…', session_ready: 'Separando alimentos y cantidades…',
+    session_resolution_started: 'Comprobando sesión de análisis…', session_ready: 'Sesión lista; separando alimentos y cantidades…',
     message_sent: 'Analizando los alimentos…', message_received: 'Respuesta recibida; revisando alimentos…',
     known_foods_reused: 'Reutilizando alimentos ya registrados…', web_resolution_started: 'Buscando resultados web…', reply_validation_retry: 'Validando macros; reintentando análisis…',
+    reply_parse_failed: 'Interpretando la respuesta del análisis…',
+    reply_validation_failed: 'La respuesta no pasó la validación; conservando el borrador…',
+    session_recovery_started: 'Renovando la sesión de análisis…',
+    session_recovery_succeeded: 'Sesión renovada; reanudando análisis…',
+    session_recovery_failed: 'No se pudo renovar la sesión de análisis.',
+    declared_food_fast_path: 'Macros y cantidades confirmados; preparando guardado…',
+    food_destination_resolved: 'Determinando a qué comida agregar el registro…',
     session_cleanup_started: 'Finalizando el registro…', session_cleanup_completed: 'Registro finalizado.',
     reply_validated: 'Macros validados; guardando comida…', items_saved: 'Alimentos guardados; verificando registro…',
     persistence_verified: 'Registro verificado.', save_failed: 'El análisis se detuvo; se conserva el borrador.',
@@ -23,7 +30,10 @@ function reportFoodProgress(userId, requestId, event) {
   let label = labels[event];
   if (!label) return;
   const key = `${userId}:${requestId}`;
-  foodProgress.set(key, { label, updatedAt: Date.now() });
+  const previous = foodProgress.get(key);
+  const steps = previous?.steps || [];
+  if (steps.at(-1) !== label) steps.push(label);
+  foodProgress.set(key, { label, steps, updatedAt: Date.now() });
   if (foodProgress.size > 500) foodProgress.delete(foodProgress.keys().next().value);
 }
 

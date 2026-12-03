@@ -843,3 +843,5 @@
 - 2026-12-02 11:05 CST — Versión PATCH 0.1.97 para el commit de mejoras de Progreso.
 - 2026-12-02 14:20 CST — Creada la migración idempotente 0018 con el registro BIA del 2026-11-23 para la cuenta de producción 25; documentados procedencia, marcador de hora y recuperación. No aplicada; la base de producción no fue consultada.
 - 2026-12-02 14:24 CST — Versión PATCH 0.1.98 para el commit de la migración BIA.
+- 2026-12-03 11:40 CST — Registro de comidas: el progreso conserva y muestra en orden todas las etapas entre consultas, incluidas recuperación de sesión, búsqueda, validación, guardado y verificación. Añadidas pruebas de secuencia; no ejecutadas.
+- 2026-12-03 11:40 CST — Versión PATCH 0.1.99 por la ampliación de etapas visibles del registro de comidas.

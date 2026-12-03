@@ -29,6 +29,22 @@ test('detects generic-macro permission questions so the server can resolve them 
   assert.equal(isGenericEstimatePermissionQuestion('¿Cuántos gramos consumiste?'), false);
 });
 
+test('retains ordered food-progress stages so polling cannot skip them', () => {
+  const userId = 'progress-test';
+  const requestId = 'food-progress-stages';
+  reportFoodProgress(userId, requestId, 'save_received');
+  reportFoodProgress(userId, requestId, 'entry_saved');
+  reportFoodProgress(userId, requestId, 'session_resolution_started');
+  reportFoodProgress(userId, requestId, 'session_ready');
+
+  assert.deepEqual(getFoodEntryProgress(userId, requestId).steps, [
+    'Validando solicitud…',
+    'Borrador guardado; preparando análisis…',
+    'Comprobando sesión de análisis…',
+    'Sesión lista; separando alimentos y cantidades…',
+  ]);
+});
+
 test('retains an accepted selected-date confirmation after a later food clarification replaces the pending question', () => {
   const messages = [
     { role: 'assistant', content: '¿Confirmas registrar esta comida en el día nutricional seleccionado (2026-11-03)? Para agregarla al balance de ese día, sugiero las 11:59:59 p. m.; confirma o indica otra hora.' },

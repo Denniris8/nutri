@@ -468,6 +468,37 @@ test('food progress stops at 401 and aborts its request when saving finishes', a
   assert.equal(signal.aborted, true);
 });
 
+test('food chat displays every progress stage returned between polls', async () => {
+  let finishRequest;
+  const flow = loadFlow('', async (url) => {
+    if (url.startsWith('/api/food-entries/progress?')) return {
+      ok: true,
+      json: async () => ({ progress: { label: 'Macros validados; guardando comida…', steps: [
+        'Validando solicitud…',
+        'Borrador guardado; preparando análisis…',
+        'Sesión lista; separando alimentos y cantidades…',
+        'Macros validados; guardando comida…',
+      ] } }),
+    };
+    if (url === '/api/food-entries') return new Promise((resolve) => { finishRequest = resolve; });
+    return { ok: true, json: async () => ({}) };
+  });
+  await flow.elements['#registerFoodButton'].dispatch('click');
+  flow.elements['#foodDescription'].value = '150 g de pollo';
+  const submission = flow.elements['#registerFoodForm'].dispatch('submit');
+  await settle();
+
+  const progressMessage = flow.elements['#foodChatMessages'].children.find((node) => node.dataset.role === 'assistant');
+  const progressText = progressMessage.querySelector('.food-chat-text').textContent;
+  assert.match(progressText, /Validando solicitud/);
+  assert.match(progressText, /Borrador guardado/);
+  assert.match(progressText, /Sesión lista/);
+  assert.match(progressText, /Macros validados/);
+
+  finishRequest({ ok: true, json: async () => ({ records: [], state: 'completado', message: 'Guardado.' }) });
+  await submission;
+});
+
 test('temporary food errors retain the message and retry the identical payload', async () => {
   const posts = [];
   const { elements } = loadFlow('', async (url, options = {}) => {

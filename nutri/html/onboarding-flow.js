@@ -2449,6 +2449,7 @@ async function submitFoodMessage(retry = null) {
   const progressText = progressMessage.querySelector('.food-chat-text');
   let currentProgressLabel = 'Conectando con el análisis…';
   let currentProgressAt = Date.now();
+  let seenProgressSteps = 0;
   const completedProgress = [];
   let progressFinalized = false;
   const finishFoodProgress = (label) => {
@@ -2473,13 +2474,20 @@ async function submitFoodMessage(retry = null) {
           break;
         }
         const { progress } = response.ok ? await response.json() : {};
-        const changed = Boolean(progress?.label && progress.label !== currentProgressLabel);
+        const steps = Array.isArray(progress?.steps) ? progress.steps : progress?.label ? [progress.label] : [];
+        const newSteps = steps.slice(seenProgressSteps);
+        seenProgressSteps = Math.max(seenProgressSteps, steps.length);
+        const changed = newSteps.length > 0;
         foodPollDelay = changed ? 1000 : Math.min(foodPollDelay * 2, 5000);
         if (pollingProgress && !progressFinalized && changed && progressText.isConnected) {
-          const now = Date.now();
-          completedProgress.push(`✓ ${currentProgressLabel} (${((now - currentProgressAt) / 1000).toFixed(1)} s)`);
-          currentProgressLabel = progress.label;
-          currentProgressAt = now;
+          for (const [index, label] of newSteps.entries()) {
+            const now = Date.now();
+            completedProgress.push(index === 0
+              ? `✓ ${currentProgressLabel} (${((now - currentProgressAt) / 1000).toFixed(1)} s)`
+              : `✓ ${currentProgressLabel}`);
+            currentProgressLabel = label;
+            currentProgressAt = now;
+          }
           progressText.textContent = [...completedProgress, `• ${currentProgressLabel}`].join('\n');
           progressMessage.dataset.progressStage = currentProgressLabel;
           scrollChatToLatest(document.querySelector('#foodChatMessages'));
