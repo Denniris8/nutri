@@ -8,6 +8,7 @@ after=$(git -C "$root" rev-parse HEAD)
 
 mysql_changed=0
 nutri_changed=0
+opencode_changed=0
 changed_files=$(git -C "$root" diff --name-only "$before" "$after" -- nutri/ garmin-connect-mcp/)
 while IFS= read -r file; do
   case "$file" in
@@ -21,6 +22,9 @@ while IFS= read -r file; do
       mysql_changed=1
       nutri_changed=1
       ;;
+    nutri/docker/opencode/*)
+      opencode_changed=1
+      ;;
     nutri/*|garmin-connect-mcp/*)
       nutri_changed=1
       ;;
@@ -28,6 +32,16 @@ while IFS= read -r file; do
 done <<EOF
 $changed_files
 EOF
+
+if printf '%s\n' "$changed_files" | grep -qx 'nutri/docker-compose.yml'; then
+  opencode_before=$(git -C "$root" show "$before:nutri/docker-compose.yml" |
+    awk '/^  opencode:$/ { capture=1 } capture && /^  [^ ]/ && !/^  opencode:$/ { exit } capture { print }')
+  opencode_after=$(git -C "$root" show "$after:nutri/docker-compose.yml" |
+    awk '/^  opencode:$/ { capture=1 } capture && /^  [^ ]/ && !/^  opencode:$/ { exit } capture { print }')
+  if [ "$opencode_before" != "$opencode_after" ]; then
+    opencode_changed=1
+  fi
+fi
 
 mysql_image_version=9.7
 if [ -r /proc/device-tree/model ]; then
@@ -43,6 +57,19 @@ compose_nutri() {
   docker compose --project-directory "$root/nutri" -f "$root/nutri/docker-compose.yml" "$@"
 }
 
+opencode_container=$(compose_nutri ps --all -q opencode)
+if [ -n "$opencode_container" ]; then
+  opencode_running_image=$(docker inspect --format '{{.Config.Image}}' "$opencode_container")
+  opencode_desired_image=$(awk '
+    /^  opencode:$/ { capture=1; next }
+    capture && /^  [^ ]/ { exit }
+    capture && /^    image:/ { print $2; exit }
+  ' "$root/nutri/docker-compose.yml")
+  if [ -n "$opencode_desired_image" ] && [ "$opencode_running_image" != "$opencode_desired_image" ]; then
+    opencode_changed=1
+  fi
+fi
+
 if [ "$mysql_changed" -eq 1 ]; then
   compose_nutri pull mysql
   compose_nutri up -d mysql
@@ -50,6 +77,11 @@ fi
 
 if [ "$nutri_changed" -eq 1 ]; then
   compose_nutri build --pull nutri
+fi
+
+if [ "$opencode_changed" -eq 1 ]; then
+  compose_nutri build --pull opencode
+  compose_nutri up -d --no-deps --force-recreate opencode
 fi
 
 nutri_container=$(compose_nutri ps --all -q nutri)
