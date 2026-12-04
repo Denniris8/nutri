@@ -57,11 +57,26 @@ services:
     ports:
       - "100.97.84.121:80:80"
       - "127.0.0.1:8081:8081"
+      - "127.0.0.1:8082:8082"
+      - "127.0.0.1:8083:8083"
+      - "127.0.0.1:8092:8092"
     volumes:
       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
     depends_on:
       nutri:
         condition: service_healthy
+    networks: [default, price_proxy]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8081/_nginx_health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
 
   opencode:
     build: ./docker/opencode
@@ -95,3 +110,6 @@ networks:
   database:
     internal: true
   opencode_egress:
+  price_proxy:
+    external: true
+    name: nutri_price_proxy
