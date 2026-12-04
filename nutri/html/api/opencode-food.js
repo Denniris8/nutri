@@ -212,6 +212,13 @@ function traceFoodSession(trace, event, details = {}) {
   console.info(JSON.stringify({ area: 'food-opencode', trace_id: trace.id, ...entry }));
 }
 
+function isFoodWebSearch(part) {
+  if (part?.type !== 'tool' || part.executed === false || (part.state?.status && part.state.status !== 'completed')) return false;
+  const name = part.name || part.tool;
+  return name ? /^(?:functions\.)?web[\s_-]?search$/i.test(name)
+    : /^(?:web search|search the web)$/i.test(part.state?.title || '');
+}
+
 function openCodeHttpError(status, operation, message) {
   return Object.assign(new Error(message), { code: 'OPENCODE_HTTP_ERROR', status, operation });
 }
@@ -257,9 +264,8 @@ async function requestOpenCodePrompt(service, sessionId, body, timeoutMs) {
   if (!reply || reply.time?.completed == null) throw Object.assign(new Error('OpenCode no devolvió una respuesta completa.'), { code: 'OPEN_CODE_ERROR' });
   if (reply.error) throw Object.assign(new Error('OpenCode no pudo completar el mensaje.'), { code: 'OPEN_CODE_ERROR' });
   const parts = reply.content || [];
-  const searchResults = turnMessages.flatMap((message) => message.content || []).filter((part) => part.type === 'tool'
-    && /web[\s_-]?search|search the web/i.test(`${part.tool || ''} ${part.state?.title || ''}`)
-    && !parts.includes(part));
+  const searchResults = turnMessages.filter((message) => message !== reply && message.type === 'assistant')
+    .flatMap((message) => message.content || []).filter(isFoodWebSearch);
   return { status: 200, data: { info: { id: reply.id }, parts: [...parts, ...searchResults] } };
 }
 
@@ -548,12 +554,12 @@ async function requestFoodDescription({ sessionId, description, initialDescripti
   traceFoodSession(trace, 'message_received', {
     stage: 'separar_alimentos', session: shortSessionId(sessionId), durationMs: Date.now() - startedAt,
     httpStatus: result.status, messageId: result.data?.info?.id || null, partTypes: parts.map((part) => part.type),
-    toolTitles: parts.filter((part) => part.type === 'tool').map((part) => part.tool || part.state?.title || 'tool'),
+    toolTitles: parts.filter((part) => part.type === 'tool').map((part) => part.name || part.tool || 'tool'),
   });
   return parts;
 }
 
 module.exports = {
   deleteFoodOpenCodeSession, ensureFoodOpenCodeSession, findOpenFoodFactsProduct, findUsdaFood, forgetFoodSessionCache, openCodeRequest, recordFoodError, requestFoodDescription,
-  getFoodSessionDefaults, maxFoodResponseWaitMs, readFoodSessionConfig, safeOpenCodeErrorCode, traceFoodSession, withFoodOperationLock, withFoodSessionLock,
+  getFoodSessionDefaults, isFoodWebSearch, maxFoodResponseWaitMs, readFoodSessionConfig, safeOpenCodeErrorCode, traceFoodSession, withFoodOperationLock, withFoodSessionLock,
 };

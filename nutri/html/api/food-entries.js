@@ -1,5 +1,5 @@
 const { randomUUID } = require('node:crypto');
-const { deleteFoodOpenCodeSession, ensureFoodOpenCodeSession, maxFoodResponseWaitMs, recordFoodError, requestFoodDescription, safeOpenCodeErrorCode, traceFoodSession, withFoodOperationLock, withFoodSessionLock } = require('./opencode-food.js');
+const { deleteFoodOpenCodeSession, ensureFoodOpenCodeSession, isFoodWebSearch, maxFoodResponseWaitMs, recordFoodError, requestFoodDescription, safeOpenCodeErrorCode, traceFoodSession, withFoodOperationLock, withFoodSessionLock } = require('./opencode-food.js');
 const { notificationInsertSql, resolveNotificationsSql } = require('./notifications.js');
 const foodProgress = new Map();
 
@@ -483,8 +483,7 @@ function parseDeclaredFoodShortcut(description) {
 }
 
 function usedFoodWebSearch(parts) {
-  return Array.isArray(parts) && parts.some((part) => part?.type === 'tool'
-    && /web[\s_-]?search|search the web/i.test(`${part.tool || ''} ${part.state?.title || ''}`));
+  return Array.isArray(parts) && parts.some(isFoodWebSearch);
 }
 
 function explicitFoodMasses(description) {
@@ -1011,7 +1010,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
         requestArgs.knownFoodCandidates = openFoodFactsProducts;
         traceFoodSession(trace, 'web_resolution_started', { unresolvedCount: result.items.filter(needsSource).length });
         const sourceRequest = 'Open Food Facts y USDA están desactivados: no los consultes. Conserva macros y procedencia de candidatos locales solo si coinciden exactamente. Para cada alimento sin candidato local, invoca websearch antes de estimar. Usa resultados únicamente si identifican exactamente alimento, variante y preparación y muestran los cuatro macros con su base; si no, usa macroSource opencode_estimado, macroStatus estimado, sin cita ni fuente inventada. No preguntes por gramos que el usuario ya indicó.';
-        parts = await requestFoodWithSessionRecovery({ ...requestArgs, retryFeedback: sourceRequest });
+        let parts = await requestFoodWithSessionRecovery({ ...requestArgs, retryFeedback: sourceRequest });
         webSearchUsed ||= usedFoodWebSearch(parts);
         stage = 'parse';
         result = parseReply(parts);
@@ -1055,7 +1054,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     for (let attempt = 1; attempt <= retryLimit && (replyIssues.length || (!items.length && !result?.clarificationQuestion)); attempt++) {
       traceFoodSession(trace, 'reply_validation_retry', { issueCount: replyIssues.length || 1, attempt });
       const retryAllowsWebSearch = Boolean(requestArgs.allowWebSearch && (!webSearchUsed || attempt === 1));
-      parts = await requestFoodWithSessionRecovery({
+      const parts = await requestFoodWithSessionRecovery({
         ...requestArgs, description: modelDescription, allowWebSearch: retryAllowsWebSearch,
         retryFeedback: `CORRECCIÓN ${attempt}/${retryLimit}: corrige la respuesta completa en JSON. Problemas: ${replyIssues.length ? replyIssues.join(', ') : 'JSON ausente o ilegible'}. Conserva alimentos, cantidades y aclaraciones confirmados en la sesión y el contexto; no repitas preguntas contestadas. Devuelve todos los campos requeridos. ${macroIssues() ? 'Debes resolver los macros obligatorios de todos los alimentos solicitados: si no hay fuente exacta utilizable, usa valores típicos razonables y marca macroSource:"opencode_estimado" y macroStatus:"estimado"; no dejes macros obligatorios nulos.' : 'No inventes información y pregunta solo si falta un dato necesario.'} Nunca inventes cantidades. Para masa usa quantityGrams; para volumen conserva quantityText y quantityGrams:null, sin convertir volumen a masa por suposición.`,
       });
@@ -1333,4 +1332,4 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
   }
 }
 
-module.exports = { applyExplicitGrams, applyExplicitQuantities, applyFoodMacroReferences, applyPreviewQuantityEdits, clearFoodChatHistory, confirmedNutritionDateAnswer, deleteFoodEntry, explicitMassGrams, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, knownFoodsShortcut, localDateTimeToUtc, needsSelectedNutritionDateConfirmation, normalizeFoodReply, numberVisibleFoodMeals, parseDeclaredFoodShortcut, parseFoodReferenceTime, parseFoodReply, parseFoodTime, pendingFoodItemSql, readFoodEntries, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, saveFoodEntry, selectedNutritionDateAnswer, shouldSkipFoodSelectionQuestion, usedFoodWebSearch, validateFoodEntry, validFoodItem };
+module.exports = { applyOpenFoodFactsMacros, applyExplicitGrams, applyExplicitQuantities, applyFoodMacroReferences, applyPreviewQuantityEdits, clearFoodChatHistory, confirmedNutritionDateAnswer, deleteFoodEntry, explicitMassGrams, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, knownFoodsShortcut, localDateTimeToUtc, needsSelectedNutritionDateConfirmation, normalizeFoodReply, numberVisibleFoodMeals, parseDeclaredFoodShortcut, parseFoodReferenceTime, parseFoodReply, parseFoodTime, pendingFoodItemSql, readFoodEntries, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, saveFoodEntry, selectedNutritionDateAnswer, shouldSkipFoodSelectionQuestion, usedFoodWebSearch, validateFoodEntry, validFoodItem };

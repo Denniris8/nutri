@@ -79,6 +79,8 @@ test('parses only a complete, validated user-declared single-food shortcut', () 
 
 test('detects actual websearch calls and ignores webfetch', () => {
   assert.equal(usedFoodWebSearch([{ type: 'text', text: 'respuesta' }]), false);
+  assert.equal(usedFoodWebSearch([{ type: 'tool', name: 'websearch', state: { status: 'completed' } }]), true);
+  assert.equal(usedFoodWebSearch([{ type: 'tool', name: 'websearch', state: { status: 'error' } }]), false);
   assert.equal(usedFoodWebSearch([{ type: 'tool', tool: 'websearch' }]), true);
   assert.equal(usedFoodWebSearch([{ type: 'tool', state: { title: 'Web Search' } }]), true);
   assert.equal(usedFoodWebSearch([{ type: 'tool', state: { title: 'Web Fetch' } }]), false);
