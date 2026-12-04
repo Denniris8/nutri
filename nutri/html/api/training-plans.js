@@ -24,6 +24,96 @@ function extractPlanDisclosure(prompt) {
   return disclosure;
 }
 
+function derivePlanEnergyInputs({ profile = {}, biometricRecords = [], weightKg, weightDate, weightSource, referenceDate }) {
+  const recordedTmb = biometricRecords.find((record) => record.restingMetabolismKcal != null);
+  let tmbKcal = recordedTmb?.restingMetabolismKcal ?? profile.restingMetabolismKcal ?? null;
+  let tmbSource = tmbKcal == null ? null : recordedTmb
+    ? recordedTmb.source === 'bia' ? 'medición BIA/dispositivo' : recordedTmb.source === 'mifflin' ? 'Mifflin registrada' : 'registro; método no especificado'
+    : profile.restingMetabolismSource || 'perfil; método no especificado';
+  const weight = Number(weightKg), height = Number(profile.heightCm), age = Number(profile.age);
+  if (tmbKcal == null && weightKg != null && Number.isFinite(weight) && weight >= 20 && weight <= 400
+    && Number.isFinite(age) && age >= 19 && age <= 78 && ['masculino', 'femenino'].includes(profile.sex)
+    && profile.heightCm != null && Number.isFinite(height) && height >= 100 && height <= 250) {
+    tmbKcal = Math.round(10 * weight + 6.25 * height - 5 * age + (profile.sex === 'masculino' ? 5 : -161));
+    tmbSource = 'Mifflin-St Jeor, cálculo del servidor';
+  }
+  return {
+    weight: weightKg == null ? null : { kg: Number(weightKg), date: weightDate || null, source: weightSource || 'no especificada' },
+    referenceDate: referenceDate || null,
+    tmb: tmbKcal == null ? null : { kcal: Number(tmbKcal), source: tmbSource },
+    palRange: tmbKcal == null ? null : [1.2, 1.4],
+    tdeeBaseRangeKcal: tmbKcal == null ? null : [Math.round(tmbKcal * 1.2), Math.round(tmbKcal * 1.4)],
+  };
+}
+
+function formatPlanEnergyInputs(inputs) {
+  if (!inputs) return '';
+  const lines = ['[Base energética verificada por servidor]'];
+  if (inputs.weight) lines.push(`- Peso de cálculo: ${inputs.weight.kg} kg (${inputs.weight.date}; fuente: ${inputs.weight.source}).`);
+  if (inputs.tmb) lines.push(`- TMB: ${inputs.tmb.kcal} kcal/día (${inputs.tmb.source}).`);
+  else lines.push('- TMB: no calculable con los datos registrados disponibles.');
+  if (inputs.palRange && inputs.tdeeBaseRangeKcal) {
+    lines.push(`- Rango de actividad cotidiana no deportiva: PAL ${inputs.palRange[0]}–${inputs.palRange[1]}; TDEE base ${inputs.tdeeBaseRangeKcal[0]}–${inputs.tdeeBaseRangeKcal[1]} kcal/día.`);
+  } else lines.push('- TDEE base: no calculado porque falta una TMB fiable.');
+  return lines.join('\n');
+}
+
+function derivePlanObjective(text) {
+  const source = String(text || '').trim();
+  const frequency = source.match(/\b(\d{1,2}|uno|una|dos|tres|cuatro|cinco|seis|siete)\s*(d[ií]as|sesiones)(?:\s*(?:por semana|semanales))?\b/i);
+  const duration = source.match(/\b(\d{1,3})\s*(?:minutos|min)\b/i);
+  const equipment = source.match(/\b(?:solo con|con|usando)\s+((?:mancuernas?|bandas?|barra|peso corporal|máquinas?)(?:\s*(?:,|y|\/)\s*(?:mancuernas?|bandas?|barra|peso corporal|máquinas?))*)/i);
+  const target = source.match(/\b(?:objetivo|meta)\s*:\s*([^.;\n]{1,120})/i);
+  const timeframe = source.match(/\b(?:en|durante|plazo de)\s+(\d{1,3})\s*(semanas?|meses?)\b/i);
+  const count = (value) => ({ uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7 })[value.toLowerCase()] ?? Number(value);
+  return {
+    raw: source,
+    frequencyCount: frequency ? count(frequency[1]) : null,
+    frequencyUnit: frequency?.[2].toLowerCase().startsWith('día') ? 'days' : frequency ? 'sessions' : null,
+    maxMinutesPerSession: duration ? Number(duration[1]) : null,
+    equipment: equipment?.[1] || null,
+    statedTarget: target?.[1]?.trim() || null,
+    timeframe: timeframe ? { value: Number(timeframe[1]), unit: timeframe[2].toLowerCase() } : null,
+  };
+}
+
+function formatPlanOutcomeBaseline(outcomes, referenceDate) {
+  if (!outcomes) return '[Línea base de resultados]\n- Sin registros disponibles para el periodo observado.';
+  const days = Number(outcomes.mealDays) || 0;
+  const kcalDays = Number(outcomes.mealKcalDays) || 0;
+  const sessions = Number(outcomes.trainingSessions) || 0;
+  return [
+    '[Línea base de resultados]',
+    `- Periodo observado: ${outcomes.periodStart || 'sin fecha'} a ${referenceDate || 'sin fecha'} (ventana móvil de 42 días).`,
+    `- Comidas: ${days} días con registros; ${kcalDays} días con calorías registradas; promedio ${outcomes.avgMealKcal == null ? 'no disponible' : `${Math.round(Number(outcomes.avgMealKcal))} kcal/día registrado`}. Los días sin registros no equivalen a cero ni demuestran adherencia completa.`,
+    `- Entrenamientos: ${sessions} sesiones en ${Number(outcomes.trainingDays) || 0} días; ${Math.round(Number(outcomes.trainingMinutes) || 0)} minutos acumulados. Fuente: registros guardados (manual/dispositivo).`,
+    '- Esta cobertura describe actividad registrada; no prueba cumplimiento del plan ni permite atribuir causalidad.',
+  ].join('\n');
+}
+
+function validatePlanSessionTiming(content, goals = '') {
+  const rows = content.split(/\r?\n/).filter((line) => /^\|\s*(?:D[ií]a|Sesi[oó]n)\s*\d+\s*\|/i.test(line));
+  if (!rows.length) throw new Error('El informe debe incluir la tabla estructurada de minutos por sesión.');
+  const quantity = (value) => ({ uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7 })[value.toLowerCase()] ?? Number(value);
+  const durations = [...String(goals).matchAll(/\b(\d{1,3}(?:[.,]\d+)?)\s*(?:minutos|min)\b/gi)];
+  const frequencies = [...String(goals).matchAll(/\b(\d{1,2}|uno|una|dos|tres|cuatro|cinco|seis|siete)\s*(?:d[ií]as|sesiones)(?:\s*(?:por semana|semanales))?\b/gi)];
+  const maxMinutes = durations.length ? Number(durations.at(-1)[1].replace(',', '.')) : null;
+  if (frequencies.length && rows.length !== quantity(frequencies.at(-1)[1])) throw new Error('El número de sesiones no coincide con la frecuencia indicada.');
+  for (const row of rows) {
+    const cells = row.split('|').map((cell) => cell.trim()).filter(Boolean);
+    const values = cells.slice(1).map((cell) => Number(cell));
+    if (values.length !== 5 || values.some((value) => !Number.isInteger(value) || value < 0) || values[0] <= 0 || values[1] <= 0
+      || values[0] + values[1] + values[2] + values[3] !== values[4] || values[4] <= 0
+      || (maxMinutes != null && values[4] > maxMinutes)) {
+      throw new Error('Los minutos de cada sesión no cuadran o exceden el tiempo indicado.');
+    }
+  }
+  if (!/regla observable de progresi[oó]n/i.test(content) || !/alternativas? (?:de )?ejercicios/i.test(content)
+    || !/criterio de [eé]xito/i.test(content) || !/regla de revisi[oó]n y ajuste/i.test(content)) {
+    throw new Error('El informe debe indicar criterio de éxito, regla de revisión/ajuste, progresión observable y alternativas de ejercicios.');
+  }
+}
+
 function validateMacroPresentation(content, macros, disclosure) {
   const lines = content.split(/\r?\n/);
   const labels = { proteinas_g: /prote[ií]nas/i, carbohidratos_g: /carbohidratos/i, grasas_g: /grasas/i, calorias_kcal: /calor[ií]as/i };
@@ -69,12 +159,13 @@ function recoverMissingPlanMacros(macros, content) {
   return recovered;
 }
 
-function validatePlanSemantics(content, macros, disclosure, context) {
+function validatePlanSemantics(content, macros, disclosure, context, goals) {
   const sections = ['[Datos Registrados]', '[Estimaciones Calculadas]', '[Supuestos Adoptados]'];
   const positions = sections.map((label) => content.indexOf(label));
   if (positions.some((position) => position < 0) || positions.some((position, index) => index > 0 && position <= positions[index - 1])
     || typeof disclosure !== 'string' || !content.includes(disclosure)) throw new Error('El plan debe distinguir datos, estimaciones y supuestos e incluir la nota canónica de ajuste diario.');
   validateMacroPresentation(content, macros, disclosure);
+  if (goals !== undefined) validatePlanSessionTiming(content, goals);
   if (context && !(context.hasWeight && content.startsWith(`[Datos Registrados]\n${recordedPlanFacts(context)}\n\n[Estimaciones Calculadas]`))) {
     const section = content.match(/\[Datos Registrados\]([\s\S]*?)\[Estimaciones Calculadas\]/i)?.[1] || '';
     const missingAge = context.profile?.age == null && /\b(?:edad(?!\s+corporal)|age)\b.{0,20}\b\d{1,3}\b|\b\d{1,3}\s+años\b/i.test(section);
@@ -139,9 +230,10 @@ function summarizeTrainingPlan(plan) {
   return summary;
 }
 
-function validateTrainingPlan({ userId, requestId, goals, plan, macros, disclosure, context }) {
+function validateTrainingPlan({ userId, requestId, goals, validationGoals, plan, macros, disclosure, context }) {
   const id = String(userId);
   const objectives = typeof goals === 'string' ? goals.trim() : '';
+  const constraints = validationGoals === null ? undefined : typeof validationGoals === 'string' ? validationGoals.trim() : objectives;
   const content = typeof plan === 'string' ? plan.trim() : '';
   const limits = { proteinas_g: 10000, carbohidratos_g: 10000, grasas_g: 10000, calorias_kcal: 100000 };
   if (!/^\d+$/.test(id) || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId || '')
@@ -154,12 +246,12 @@ function validateTrainingPlan({ userId, requestId, goals, plan, macros, disclosu
   }
   if (context) requireRegisteredWeight(context);
   const safeMacros = Object.fromEntries(macroFields.map((key) => [key, macros[key]]));
-  validatePlanSemantics(content, safeMacros, disclosure, context);
+  validatePlanSemantics(content, safeMacros, disclosure, context, constraints);
   return { id, requestId, objectives, content, macros: safeMacros };
 }
 
-async function saveTrainingPlan({ userId, requestId, goals, plan, macros, disclosure, context, dbQuery, textSql }) {
-  const entry = validateTrainingPlan({ userId, requestId, goals, plan, macros, disclosure, context });
+async function saveTrainingPlan({ userId, requestId, goals, validationGoals, plan, macros, disclosure, context, dbQuery, textSql }) {
+  const entry = validateTrainingPlan({ userId, requestId, goals, validationGoals, plan, macros, disclosure, context });
   const macroSql = (key, decimals = key === 'calorias_kcal' ? 1 : 2) => entry.macros[key] === null ? 'NULL' : entry.macros[key].toFixed(decimals);
   const saved = await dbQuery(`INSERT INTO planes_entrenamiento(usuario_id,request_id,objetivos,contenido,objetivo_proteinas_g,objetivo_carbohidratos_g,objetivo_grasas_g,objetivo_calorias_kcal,creado_en) VALUES (${entry.id},${textSql(entry.requestId)},${textSql(entry.objectives)},${textSql(entry.content)},${macroSql('proteinas_g', 2)},${macroSql('carbohidratos_g', 2)},${macroSql('grasas_g', 2)},${macroSql('calorias_kcal', 1)},UTC_TIMESTAMP(3)) AS incoming ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id);
 SELECT JSON_OBJECT('id',id,'requestId',request_id,'createdAt',DATE_FORMAT(creado_en,'%Y-%m-%dT%H:%i:%sZ'),'goals',objetivos,'plan',contenido,'macros',JSON_OBJECT('proteinas_g',objetivo_proteinas_g,'carbohidratos_g',objetivo_carbohidratos_g,'grasas_g',objetivo_grasas_g,'calorias_kcal',objetivo_calorias_kcal),'inserted',ROW_COUNT()=1) FROM planes_entrenamiento WHERE id=LAST_INSERT_ID() AND usuario_id=${entry.id} LIMIT 1;`);
@@ -241,4 +333,4 @@ COMMIT;`);
   return outcome.deleted === true;
 }
 
-module.exports = { activateTrainingPlan, deleteTrainingPlan, extractPlanDisclosure, recordedPlanFacts, readTrainingPlanForDate, readTrainingPlans, requireRegisteredWeight, saveTrainingPlan, summarizeTrainingPlan, validateMacroPresentation, validatePlanSemantics, validateTrainingPlan };
+module.exports = { activateTrainingPlan, deleteTrainingPlan, derivePlanEnergyInputs, derivePlanObjective, extractPlanDisclosure, formatPlanEnergyInputs, formatPlanOutcomeBaseline, recordedPlanFacts, readTrainingPlanForDate, readTrainingPlans, requireRegisteredWeight, saveTrainingPlan, summarizeTrainingPlan, validateMacroPresentation, validatePlanSemantics, validatePlanSessionTiming, validateTrainingPlan };

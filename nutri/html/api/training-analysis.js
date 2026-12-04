@@ -3,7 +3,7 @@ const path = require('node:path');
 const { readFile } = require('node:fs/promises');
 const { openCodeRequest, readFoodSessionConfig } = require('./opencode-food.js');
 const { parseTrainingSavedTime } = require('./training-entries.js');
-const { extractPlanDisclosure, validatePlanSemantics, recordedPlanFacts } = require('./training-plans.js');
+const { derivePlanObjective, extractPlanDisclosure, formatPlanEnergyInputs, formatPlanOutcomeBaseline, validatePlanSemantics, recordedPlanFacts } = require('./training-plans.js');
 const { createAnalysisProgressRecorder } = require('./analysis-progress.js');
 
 const permissions = [{ permission: '*', pattern: '*', action: 'deny' }];
@@ -101,7 +101,7 @@ function withUserLock(userId, run, store = locks) {
   return current.finally(() => { if (store.get(userId) === current) store.delete(userId); });
 }
 
-function parseTrainingPlanReply(parts, systemPrompt, context = {}, fixedMacros) {
+function parseTrainingPlanReply(parts, systemPrompt, context = {}, fixedMacros, goals = '') {
   const raw = parts.filter((part) => part.type === 'text').map((part) => part.text || '').join('\n').trim()
     .replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   let reply;
@@ -134,9 +134,16 @@ function parseTrainingPlanReply(parts, systemPrompt, context = {}, fixedMacros) 
   if (!body.startsWith('[Estimaciones Calculadas]') || body.includes('[Datos Registrados]') || body.split('[Supuestos Adoptados]').length !== 2) throw new Error('Devuelve solo estimaciones, supuestos y recomendaciones.');
   const disclosure = extractPlanDisclosure(systemPrompt);
   const table = `| Nutriente | Meta diaria de reposo |\n|---|---:|\n| Proteínas | ${macros.proteinas_g} g |\n| Carbohidratos | ${macros.carbohidratos_g} g |\n| Grasas | ${macros.grasas_g} g |\n| Calorías | ${macros.calorias_kcal} kcal |\n${disclosure}`;
-  const plan = `[Datos Registrados]\n${recordedPlanFacts(context)}\n\n${body}\n\n${table}`;
+  const energyInputs = formatPlanEnergyInputs(context.planEnergy);
+  const enrichedBody = [
+    energyInputs,
+    context.planObjective ? `[Objetivo estructurado por servidor]\n${JSON.stringify(context.planObjective)}` : '',
+    context.outcomeBaseline || '',
+  ].filter(Boolean).join('\n\n');
+  const completeBody = enrichedBody ? body.replace('[Supuestos Adoptados]', `${enrichedBody}\n\n[Supuestos Adoptados]`) : body;
+  const plan = `[Datos Registrados]\n${recordedPlanFacts(context)}\n\n${completeBody}\n\n${table}`;
   if (plan.length > 30000) throw new Error('Reduce la extensión del plan.');
-  validatePlanSemantics(plan, macros, disclosure, context);
+  validatePlanSemantics(plan, macros, disclosure, context, goals);
   return { state: 'plan_listo', plan, macros };
 }
 
@@ -355,6 +362,8 @@ async function refineTrainingPlan({ userId, runId, changes, snapshot, progressId
     const pending = { ...snapshot, sessionId: cached?.runId === runId ? cached.sessionId : null };
     const prior = pending.baseline || (pending.plan ? { plan_markdown: pending.plan, macros_objetivo: pending.macros } : null);
     const requestText = [pending.pendingChange, text].filter(Boolean).join('\n');
+    const validationGoals = [pending.validationGoals || pending.goals, requestText].join('\n').slice(-4000);
+    const refinedContext = { ...pending.context, planObjective: derivePlanObjective([pending.goals, requestText].join('\n')) };
     // Una mención («no cambies las calorías») no autoriza recalcular las metas.
     const changeNutrition = requestText.split(/[.;!?\n]/).some(clause =>
       !/\b(?:no|sin|conserva|mant[eé]n)\b/i.test(clause) &&
@@ -380,7 +389,7 @@ async function refineTrainingPlan({ userId, runId, changes, snapshot, progressId
       const body = {
         system: systemPrompt, tools: {}, ...(model ? { model } : {}),
         ...(config.agent ? { agent: config.agent } : {}), ...(config.variant ? { variant: config.variant } : {}),
-        parts: [{ type: 'text', text: JSON.stringify({ goals: pending.goals, context: pending.context, borradorActual: prior, aclaraciones: pending.answers || [], preguntaPendiente: pending.question, cambioPendiente: pending.pendingChange, cambiosSolicitados: text, macrosFijos: fixedMacros, ...(correccionFormato ? { correccionFormato } : {}) }) }],
+        parts: [{ type: 'text', text: JSON.stringify({ goals: pending.goals, context: refinedContext, borradorActual: prior, aclaraciones: pending.answers || [], preguntaPendiente: pending.question, cambioPendiente: pending.pendingChange, cambiosSolicitados: text, macrosFijos: fixedMacros, ...(correccionFormato ? { correccionFormato } : {}) }) }],
       };
       const post = () => requestOpenCode('POST', `/session/${encodeURIComponent(pending.sessionId)}/message`, body, config.requestTimeoutMs);
       let result;
@@ -392,7 +401,7 @@ async function refineTrainingPlan({ userId, runId, changes, snapshot, progressId
       }
       if (result.status < 200 || result.status >= 300) throw Object.assign(new Error('No se pudo actualizar el plan.'), { upstream: true });
       reportTrainingProgress(id, progressId, 'plan_received', progressRecorder?.record);
-      try { return parseTrainingPlanReply(result.data?.parts || [], systemPrompt, pending.context, fixedMacros); }
+      try { return parseTrainingPlanReply(result.data?.parts || [], systemPrompt, refinedContext, fixedMacros, validationGoals); }
       catch (error) { throw Object.assign(error, { code: 'PLAN_FORMAT' }); }
     };
     let refined;
@@ -401,7 +410,7 @@ async function refineTrainingPlan({ userId, runId, changes, snapshot, progressId
       if (error.code !== 'PLAN_FORMAT') throw error;
       refined = await send(`Aplica los cambios solicitados al borrador y devuelve únicamente el objeto JSON completo requerido. Error de validación previo: ${String(error.message).slice(0, 250)}`);
     }
-    return { ...refined, runId, expiresAt: pending.expiresAt };
+    return { ...refined, runId, expiresAt: pending.expiresAt, validationGoals, context: refinedContext };
   }, planLocks);
 }
 
@@ -451,7 +460,7 @@ async function generateTrainingPlan({ userId, goals, context, progressId, progre
         }, config.requestTimeoutMs);
         if (result.status < 200 || result.status >= 300) throw Object.assign(new Error('No se pudo generar el plan.'), { upstream: true });
         reportTrainingProgress(id, progressId, 'plan_received', progressRecorder?.record);
-        try { return parseTrainingPlanReply(result.data?.parts || [], systemPrompt, context); }
+        try { return parseTrainingPlanReply(result.data?.parts || [], systemPrompt, context, undefined, text); }
         catch (error) { throw Object.assign(error, { code: 'PLAN_FORMAT' }); }
       };
       let plan;

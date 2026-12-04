@@ -22,6 +22,7 @@
 | Acceso y autenticación | `html/login.html`; rutas y sesión en `html/server.js` |
 | Preferencias | `html/preferencias.html`; módulo `html/api/preferences.js` |
 | Términos | `html/terminos.html` |
+| Página 404 personalizada | `html/404.html`; rutas desconocidas en `html/server.js`; prueba en `html/server.test.js` |
 | Avisos accesibles | `html/notifications.css`; renderizado y eventos en `html/server.js` |
 | Consentimiento de cookies | `html/cookie-consent.js`, `html/cookie-consent.css` |
 | Ayudas emergentes | `html/help-popups.css`; contenido y estructura en `html/dashboard_nutricional.html` |

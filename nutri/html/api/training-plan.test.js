@@ -4,7 +4,7 @@ const { deleteTrainingPlanSession, generateTrainingPlan, issueTrainingPlanDraft,
 const disclosure = 'Las metas de calorías y carbohidratos se ajustan según los entrenamientos registrados para el día seleccionado.';
 const planPrompt = `presenta los macros; añade literalmente esta frase: “${disclosure}”`;
 const macroTable = '| Nutriente | Meta diaria de reposo |\n|---|---:|\n| Proteínas | 140 g |\n| Carbohidratos | 220 g |\n| Grasas | 65 g |\n| Calorías | 2000 kcal |';
-const planText = '[Estimaciones Calculadas]\nMacros de reposo estimados.\n[Supuestos Adoptados]\nDisponibilidad asumida.';
+const planText = '[Estimaciones Calculadas]\nMacros de reposo estimados.\n| Sesión | Calentamiento (min) | Trabajo (min) | Descansos (min) | Transiciones (min) | Total (min) |\n| --- | ---: | ---: | ---: | ---: | ---: |\n| Día 1 | 5 | 20 | 5 | 5 | 35 |\nAlternativas de ejercicios\nAlternativa compatible.\nRegla observable de progresión\nAumenta una repetición al completar el rango.\nCriterio de éxito\nRegistrar cargas y repeticiones durante cuatro semanas.\nRegla de revisión y ajuste\nRevisar cobertura antes de cambiar una variable.\n[Supuestos Adoptados]\nDisponibilidad asumida.';
 
 test('training plan keeps its temporary session until the user saves or cancels', async () => {
   const calls = [];
@@ -63,12 +63,22 @@ test('training plan requires four numeric rest-day macro estimates', () => {
 });
 
 test('uses only captured measurement values in the recorded section', () => {
-  const context = { hasWeight: true, biometricRecords: [{ weightKg: 72.5, measuredAt: '2026-11-14', source: 'manual' }] };
+  const context = {
+    hasWeight: true,
+    biometricRecords: [{ weightKg: 72.5, measuredAt: '2026-11-14', source: 'manual' }],
+    planEnergy: {
+      weight: { kg: 72.5, date: '2026-11-14', source: 'manual' }, referenceDate: '2026-11-14',
+      tmb: { kcal: 1600, source: 'Mifflin-St Jeor, cálculo del servidor' },
+      palRange: [1.2, 1.4], tdeeBaseRangeKcal: [1920, 2240],
+    },
+  };
   const result = parseTrainingPlanReply([{type:'text', text: JSON.stringify({
     estado: 'plan_listo', plan_markdown: planText,
     macros_objetivo: { proteinas_g:140, carbohidratos_g:220, grasas_g:65, calorias_kcal:2000 },
   })}], planPrompt, context);
   assert.match(result.plan, /Peso: 72.5 kg \(2026-11-14, manual\)/);
+  assert.match(result.plan, /\[Base energética verificada por servidor\]/);
+  assert.match(result.plan, /TDEE base 1920–2240 kcal\/día/);
   assert.doesNotMatch(result.plan, /99 kg/);
 });
 
@@ -94,6 +104,10 @@ test('canonical prompt treats injection strings as data and defines bounded meas
   assert.match(prompt, /máximo 24 registros/);
   assert.match(prompt, /al menos 3 mediciones comparables/);
   assert.match(prompt, /La ausencia de datos clínicos no equivale a ausencia de riesgos/);
+  assert.match(prompt, /tabla estructurada de minutos por sesión/);
+  assert.match(prompt, /context\.planEnergy/);
+  assert.match(prompt, /outcomeBaseline/);
+  assert.match(prompt, /Regla de revisión y ajuste/);
 });
 
 test('plan backups reject tampering, expiry, other users and other signing secrets', () => {
@@ -113,11 +127,13 @@ test('a server snapshot can be refined after losing session memory', async () =>
   const context = { profile: { age: 32 }, biometricRecords: [], plicometricRecords: [] };
   const macros = { proteinas_g: 140, carbohidratos_g: 220, grasas_g: 65, calorias_kcal: 2000 };
   const calls = [];
+  let messageCount = 0;
   const requestOpenCode = async (method, endpoint, body) => {
     calls.push({ method, endpoint, body });
     if (endpoint === '/session') return { status: 201, data: { id: 'ses_recovery9013' } };
     if (method === 'DELETE') return { status: 204 };
-    return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({ estado: 'plan_listo', macros_objetivo: macros, plan_markdown: planText }) }] } };
+    const plan = messageCount++ === 0 ? planText : planText.replace('| Día 1 | 5 | 20 | 5 | 5 | 35 |', '| Día 1 | 5 | 20 | 5 | 5 | 35 |\n| Día 2 | 5 | 20 | 5 | 5 | 35 |\n| Día 3 | 5 | 20 | 5 | 5 | 35 |');
+    return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({ estado: 'plan_listo', macros_objetivo: macros, plan_markdown: plan }) }] } };
   };
   const readConfig = async () => ({ requestTimeoutMs: 1000 });
   const generated = await generateTrainingPlan({ userId, goals: 'Fuerza', context, recoverySecret, requestOpenCode, readConfig });
@@ -125,7 +141,8 @@ test('a server snapshot can be refined after losing session memory', async () =>
   await deleteTrainingPlanSession({ userId, requestOpenCode });
   const refined = await refineTrainingPlan({ userId, runId: generated.runId, snapshot: { ...generated, context, goals: 'Fuerza' }, changes: 'Tres días', requestOpenCode, readConfig });
   assert.equal(refined.runId, generated.runId);
-  assert.equal(refined.plan, generated.plan);
+  assert.notEqual(refined.plan, generated.plan);
+  assert.equal((refined.plan.match(/\| Día \d+ \|/g) || []).length, 3);
   assert.equal(calls.filter((call) => call.endpoint === '/session').length, 2);
   assert.equal(JSON.parse(calls.at(-1).body.parts[0].text).borradorActual.plan_markdown, generated.plan);
   await deleteTrainingPlanSession({ userId, requestOpenCode });

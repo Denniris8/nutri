@@ -272,6 +272,17 @@ test('HTML uses content hashes and only matching asset versions receive immutabl
   });
 });
 
+test('unknown pages return the custom 404 document with an HTTP 404 status', async () => {
+  await withServer(async () => { throw new Error('unexpected_query'); }, async (base) => {
+    const response = await fetch(`${base}/esta-pagina-no-existe`);
+    const html = await response.text();
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get('content-type') || '', /^text\/html/);
+    assert.match(html, /No encontramos esta página/);
+    assert.match(html, /href="\/">Volver al inicio/);
+  });
+});
+
 test('proxy allows model retries and negotiates compression instead of forcing it', () => {
   const config = readFileSync(require.resolve('../nginx/default.conf'), 'utf8');
   const readTimeout = Number(config.match(/proxy_read_timeout\s+(\d+)s;/)?.[1]);
@@ -651,7 +662,7 @@ test('food request disables web tools after the server confirms generic authoriz
   assert.match(sent.system, /`genericEstimateApproved:true`/);
   assert.match(sent.system, /una cantidad pesada.*nunca equivalen a esa autorización/i);
   assert.match(sent.system, /no consulta Open Food Facts ni USDA/i);
-  assert.match(sent.system, /macros por 100 g.*`per_100g`/);
+  assert.match(sent.system, /macros por 100 g[\s\S]*`macroBasis:"per_100g"`/);
 });
 
 test('the canonical food prompt is sent only with the first message of each session', async () => {
@@ -1338,7 +1349,25 @@ test('training plan generation is blocked when the account has no registered wei
     const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
     const response = await post(base + '/api/training-plan', { goals: 'Ganar fuerza', suppressNotification: true }, { Cookie: cookie });
     assert.equal(response.status, 400);
-    assert.match((await response.json()).error, /Registra al menos un peso/);
+    assert.match((await response.json()).error, /Registra tu peso/);
+    assert.deepEqual(openCodeCalls, []);
+  }, { openCodeRequest: async (...args) => { openCodeCalls.push(args); return { status: 200, data: {} }; } });
+});
+
+test('training plan generation rejects stale registered weight before contacting the model', async () => {
+  const openCodeCalls = [];
+  const staleDate = new Date(Date.now() - 61 * 86400000).toISOString().slice(0, 10);
+  await withServer(async (sql) => {
+    if (sql.includes('SELECT s.usuario_id')) return '27';
+    if (sql.includes("SELECT 'profile';")) return ['profile', JSON.stringify({ sex: 'masculino', heightCm: 175 }), 'preferences', 'null',
+      'biometrics', JSON.stringify([{ measuredAt: `${staleDate} 12:00:00`, source: 'manual', weightKg: 70 }]),
+      'hasWeight', '1', 'plicometrics', '[]', 'age', JSON.stringify({ age: 32 }), 'previousPlan'].join('\n');
+    return '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await post(base + '/api/training-plan', { goals: 'Ganar fuerza', suppressNotification: true }, { Cookie: cookie });
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /más de 60 días/);
     assert.deepEqual(openCodeCalls, []);
   }, { openCodeRequest: async (...args) => { openCodeCalls.push(args); return { status: 200, data: {} }; } });
 });
@@ -1367,20 +1396,25 @@ test('authenticated user can refine an unsaved training plan and save the update
   const requests = [];
   const disclosure = 'Las metas de calorías y carbohidratos se ajustan según los entrenamientos registrados para el día seleccionado.';
   const macros = { proteinas_g: 140, carbohidratos_g: 220, grasas_g: 65, calorias_kcal: 2000 };
-  const plan = '[Estimaciones Calculadas]\nMacros estimados.\n[Supuestos Adoptados]\nDisponibilidad asumida.';
+  const plan = '[Estimaciones Calculadas]\nMacros estimados.\n| Sesión | Calentamiento (min) | Trabajo (min) | Descansos (min) | Transiciones (min) | Total (min) |\n| --- | ---: | ---: | ---: | ---: | ---: |\n| Día 1 | 5 | 20 | 5 | 5 | 35 |\nAlternativas de ejercicios\nAlternativa compatible.\nRegla observable de progresión\nAumenta una repetición al completar el rango.\nCriterio de éxito\nRegistrar cargas y repeticiones.\nRegla de revisión y ajuste\nRevisar cobertura antes de cambiar una variable.\n[Supuestos Adoptados]\nDisponibilidad asumida.';
+  const threeDayPlan = plan.replace('| Día 1 | 5 | 20 | 5 | 5 | 35 |', '| Día 1 | 5 | 20 | 5 | 5 | 35 |\n| Día 2 | 5 | 20 | 5 | 5 | 35 |\n| Día 3 | 5 | 20 | 5 | 5 | 35 |');
   let saveRequest;
   const dbDraft = mockPlanDraftQueries();
   await withServer(async (sql) => {
     queries.push(sql);
     if (sql.includes('borradores_plan')) return dbDraft(sql);
     if (sql.includes('SELECT s.usuario_id')) return '27';
-    if (sql.includes("SELECT 'profile';")) return ['profile', JSON.stringify({ sex: 'masculino', heightCm: 175, restingMetabolismKcal: null }), 'preferences', 'biometrics', '[]', 'hasWeight', '1', 'plicometrics', '[]', 'age', JSON.stringify({ age: 32 }), 'previousPlan'].join('\n');
+    if (sql.includes("SELECT 'profile';")) return ['profile', JSON.stringify({ sex: 'masculino', heightCm: 175, restingMetabolismKcal: null }), 'preferences', 'biometrics', JSON.stringify([{ measuredAt: `${new Date().toISOString().slice(0, 10)} 12:00:00`, source: 'manual', weightKg: 70 }]), 'hasWeight', '1', 'plicometrics', '[]', 'age', JSON.stringify({ age: 32 }), 'previousPlan'].join('\n');
     if (sql.includes("SELECT JSON_OBJECT('accountName'")) return JSON.stringify({ sex: 'masculino', heightCm: 175, restingMetabolismKcal: null });
     if (sql.includes("SELECT JSON_OBJECT('age',edad)")) return JSON.stringify({ age: 32 });
     if (sql.includes("SELECT JSON_OBJECT('age',(SELECT edad")) return JSON.stringify({
       age: 32, hasWeight: true,
       bodyFacts: { bmi: false, bodyFatPct: false, musclePct: false, visceralFat: false, bodyAge: false, restingMetabolismKcal: false },
       plicometryFacts: { tricepsMm: false, bicepsMm: false, subescapularMm: false, suprailiacoMm: false, abdominalMm: false, musloAnteriorMm: false, pantorrillaMm: false },
+    });
+    if (sql.includes("'periodStart'")) return JSON.stringify({
+      periodStart: new Date(Date.now() - 41 * 86400000).toISOString().slice(0, 10),
+      mealDays: 0, mealKcalDays: 0, avgMealKcal: null, trainingSessions: 0, trainingDays: 0, trainingMinutes: 0,
     });
     if (sql.includes('JSON_ARRAYAGG')) return '[]';
     if (sql.includes('INSERT INTO planes_entrenamiento')) return JSON.stringify({ id: 5, requestId: saveRequest.runId, createdAt: '2026-10-22T17:00:00Z', goals: saveRequest.goals, plan: saveRequest.plan, macros: saveRequest.macros, inserted: true });
@@ -1400,7 +1434,8 @@ test('authenticated user can refine an unsaved training plan and save the update
     assert.equal(refineResponse.status, 200);
     const refined = await refineResponse.json();
     assert.equal(refined.runId, generated.runId);
-    assert.equal(refined.plan, generated.plan);
+    assert.notEqual(refined.plan, generated.plan);
+    assert.equal((refined.plan.match(/\| Día \d+ \|/g) || []).length, 3);
     assert.equal(refined.revision, 2);
     assert.deepEqual(refined.macros, macros);
 
@@ -1438,12 +1473,31 @@ test('authenticated user can refine an unsaved training plan and save the update
           assert.equal(message.cambiosSolicitados, 'Reduce la rutina a tres días');
           assert.match(message.borradorActual.plan_markdown, /Edad: 32 años \(fuente: perfil\)/);
           assert.deepEqual(message.borradorActual.macros_objetivo, macros);
-          return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({ estado: 'plan_listo', macros_objetivo: macros, plan_markdown: plan }) }] } };
+          return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({ estado: 'plan_listo', macros_objetivo: macros, plan_markdown: threeDayPlan }) }] } };
         }
         assert.deepEqual(message, { goals: 'Ganar fuerza', context: {
           hasWeight: true, fechaReferencia: new Date().toISOString().slice(0, 10),
+          planEnergy: {
+            weight: { kg: 70, date: new Date().toISOString().slice(0, 10), source: 'manual' },
+            referenceDate: new Date().toISOString().slice(0, 10),
+            tmb: { kcal: 1639, source: 'Mifflin-St Jeor, cálculo del servidor' },
+            palRange: [1.2, 1.4], tdeeBaseRangeKcal: [1967, 2295],
+          },
+          planObjective: {
+            raw: 'Ganar fuerza', frequencyCount: null, frequencyUnit: null, maxMinutesPerSession: null,
+            equipment: null, statedTarget: null, timeframe: null,
+          },
+          outcomeBaseline: [
+            '[Línea base de resultados]',
+            `- Periodo observado: ${new Date(Date.now() - 41 * 86400000).toISOString().slice(0, 10)} a ${new Date().toISOString().slice(0, 10)} (ventana móvil de 42 días).`,
+            '- Comidas: 0 días con registros; 0 días con calorías registradas; promedio no disponible. Los días sin registros no equivalen a cero ni demuestran adherencia completa.',
+            '- Entrenamientos: 0 sesiones en 0 días; 0 minutos acumulados. Fuente: registros guardados (manual/dispositivo).',
+            '- Esta cobertura describe actividad registrada; no prueba cumplimiento del plan ni permite atribuir causalidad.',
+          ].join('\n'),
           profile: { age: 32, sex: 'masculino', heightCm: 175, restingMetabolismKcal: null, restingMetabolismSource: null },
-          preferences: null, biometricRecords: [], plicometricRecords: [], previousTrainingPlanSummary: null,
+          preferences: null,
+          biometricRecords: [{ measuredAt: `${new Date().toISOString().slice(0, 10)} 12:00:00`, source: 'manual', weightKg: 70 }],
+          plicometricRecords: [], previousTrainingPlanSummary: null,
         } });
         return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({ estado: 'plan_listo', macros_objetivo: macros, plan_markdown: plan }) }] } };
       }
@@ -1458,7 +1512,7 @@ test('an unanswered plan question survives restore, blocks saving, and resumes o
   await withServer(async sql => {
     if (sql.includes('SELECT s.usuario_id')) return '27';
     if (sql.includes('borradores_plan')) return draftDb(sql);
-    if (sql.includes("SELECT 'profile';")) return ['biometrics','[]','hasWeight','1','plicometrics','[]'].join('\n');
+    if (sql.includes("SELECT 'profile';")) return ['biometrics', JSON.stringify([{ measuredAt: `${new Date().toISOString().slice(0, 10)} 12:00:00`, source: 'manual', weightKg: 70 }]), 'hasWeight','1','plicometrics','[]'].join('\n');
     assert.ok(!sql.includes('INSERT INTO planes_entrenamiento'));
     return '';
   }, async base => {
@@ -1480,7 +1534,7 @@ test('an unanswered plan question survives restore, blocks saving, and resumes o
     const msg = JSON.parse(body.parts[0].text);
     if (msg.cambiosSolicitados) assert.equal(msg.preguntaPendiente, question);
     const reply = msg.cambiosSolicitados
-      ? { estado: 'plan_listo', plan_markdown: '[Estimaciones Calculadas]\nMeta de reposo.\n[Supuestos Adoptados]\nMenú sin cacahuates.', macros_objetivo: { proteinas_g: 140, carbohidratos_g: 220, grasas_g: 65, calorias_kcal: 2000 } }
+      ? { estado: 'plan_listo', plan_markdown: '[Estimaciones Calculadas]\nMeta de reposo.\n| Sesión | Calentamiento (min) | Trabajo (min) | Descansos (min) | Transiciones (min) | Total (min) |\n| --- | ---: | ---: | ---: | ---: | ---: |\n| Día 1 | 5 | 20 | 5 | 5 | 35 |\nAlternativas de ejercicios\nAlternativa compatible.\nRegla observable de progresión\nAumenta una repetición al completar el rango.\nCriterio de éxito\nRegistrar cargas y repeticiones.\nRegla de revisión y ajuste\nRevisar cobertura antes de cambiar una variable.\n[Supuestos Adoptados]\nMenú sin cacahuates.', macros_objetivo: { proteinas_g: 140, carbohidratos_g: 220, grasas_g: 65, calorias_kcal: 2000 } }
       : { estado: 'requiere_aclaracion', pregunta: question };
     return { status: 200, data: { parts: [{ type:'text', text:JSON.stringify(reply) }] } };
   } });
@@ -1492,13 +1546,13 @@ test('training plan save logs a sanitized MySQL error code', async () => {
   const opencodeCalls = [];
   const disclosure = 'Las metas de calorías y carbohidratos se ajustan según los entrenamientos registrados para el día seleccionado.';
   const goals = 'Ganar fuerza';
-  const plan = '[Estimaciones Calculadas]\nMacros estimados.\n[Supuestos Adoptados]\nDisponibilidad asumida.';
+  const plan = '[Estimaciones Calculadas]\nMacros estimados.\n| Sesión | Calentamiento (min) | Trabajo (min) | Descansos (min) | Transiciones (min) | Total (min) |\n| --- | ---: | ---: | ---: | ---: | ---: |\n| Día 1 | 5 | 20 | 5 | 5 | 35 |\nAlternativas de ejercicios\nAlternativa compatible.\nRegla observable de progresión\nAumenta una repetición al completar el rango.\nCriterio de éxito\nRegistrar cargas y repeticiones.\nRegla de revisión y ajuste\nRevisar cobertura antes de cambiar una variable.\n[Supuestos Adoptados]\nDisponibilidad asumida.';
   const macros = { proteinas_g: 140, carbohidratos_g: 220, grasas_g: 65, calorias_kcal: 2000 };
   await withServer(async (sql) => {
     statements.push(sql);
     if (sql.includes('borradores_plan')) return dbDraft(sql);
     if (sql.includes('SELECT s.usuario_id')) return '27';
-    if (sql.includes("SELECT 'profile';")) return ['profile', JSON.stringify({ sex: 'masculino', heightCm: 175, restingMetabolismKcal: null }), 'preferences', 'biometrics', '[]', 'hasWeight', '1', 'plicometrics', '[]', 'age', JSON.stringify({ age: 32 }), 'previousPlan'].join('\n');
+    if (sql.includes("SELECT 'profile';")) return ['profile', JSON.stringify({ sex: 'masculino', heightCm: 175, restingMetabolismKcal: null }), 'preferences', 'biometrics', JSON.stringify([{ measuredAt: `${new Date().toISOString().slice(0, 10)} 12:00:00`, source: 'manual', weightKg: 70 }]), 'hasWeight', '1', 'plicometrics', '[]', 'age', JSON.stringify({ age: 32 }), 'previousPlan'].join('\n');
     if (sql.includes("SELECT JSON_OBJECT('accountName'")) return JSON.stringify({ sex: 'masculino', heightCm: 175, restingMetabolismKcal: null });
     if (sql.includes("SELECT JSON_OBJECT('age',edad)")) return JSON.stringify({ age: 32 });
     if (sql.includes("SELECT JSON_OBJECT('age',(SELECT edad")) return JSON.stringify({

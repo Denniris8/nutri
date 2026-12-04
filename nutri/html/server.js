@@ -21,7 +21,7 @@ const { sendPasswordRecoveryEmail: defaultSendPasswordRecoveryEmail, sendVerific
 const { analyzeTraining, deleteTrainingPlanSession, deleteTrainingSession, generateTrainingPlan, getTrainingProgress, readTrainingPlanDraft, readTrainingPlanPrompt, refineTrainingPlan, reportTrainingProgress } = require('./api/training-analysis.js');
 const { createAnalysisProgressRecorder } = require('./api/analysis-progress.js');
 const { calculateTrainingEnergy, deleteTrainingEntry, localCalendarDate, readDailyStepData, readTrainingEntries, recordTrainingError, saveDailySteps, saveTrainingEntry, visibleTrainingEntries } = require('./api/training-entries.js');
-const { activateTrainingPlan, deleteTrainingPlan, extractPlanDisclosure, recordedPlanFacts, readTrainingPlanForDate, readTrainingPlans, saveTrainingPlan, summarizeTrainingPlan } = require('./api/training-plans.js');
+const { activateTrainingPlan, deleteTrainingPlan, derivePlanEnergyInputs, derivePlanObjective, extractPlanDisclosure, formatPlanOutcomeBaseline, recordedPlanFacts, readTrainingPlanForDate, readTrainingPlans, saveTrainingPlan, summarizeTrainingPlan } = require('./api/training-plans.js');
 const { planDraftStore, visiblePlan } = require('./api/plan-drafts.js');
 const { addNotification, markNotificationRead, markVisibleNotificationsRead, notificationInsertSql, readNotifications, resolveNotificationsSql } = require('./api/notifications.js');
 
@@ -1182,16 +1182,46 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
         const age = ageRow ? JSON.parse(ageRow).age : null;
         const biometrics = JSON.parse(contextData.get('biometrics') || '[]');
         const plicometrics = JSON.parse(contextData.get('plicometrics') || '[]');
-        if (contextData.get('hasWeight') !== '1') {
+        const referenceDate = localCalendarDate(preferences?.timezone || 'UTC');
+        const periodStartDate = new Date(`${referenceDate}T00:00:00Z`);
+        periodStartDate.setUTCDate(periodStartDate.getUTCDate() - 41);
+        const periodStart = periodStartDate.toISOString().slice(0, 10);
+        const periodEndDate = new Date(`${referenceDate}T00:00:00Z`);
+        periodEndDate.setUTCDate(periodEndDate.getUTCDate() + 1);
+        const periodEndExclusive = periodEndDate.toISOString().slice(0, 10);
+        const outcomeRow = await dbQuery(`SELECT JSON_OBJECT(
+          'periodStart',${textSql(periodStart)},
+          'mealDays',(SELECT COUNT(DISTINCT fecha_consumo) FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado='completado' AND fecha_consumo BETWEEN ${textSql(periodStart)} AND ${textSql(referenceDate)}),
+          'mealKcalDays',(SELECT COUNT(*) FROM (SELECT fecha_consumo FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado='completado' AND energia_kcal IS NOT NULL AND fecha_consumo BETWEEN ${textSql(periodStart)} AND ${textSql(referenceDate)} GROUP BY fecha_consumo) AS meal_days),
+          'avgMealKcal',(SELECT AVG(day_kcal) FROM (SELECT fecha_consumo, SUM(energia_kcal) AS day_kcal FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado='completado' AND energia_kcal IS NOT NULL AND fecha_consumo BETWEEN ${textSql(periodStart)} AND ${textSql(referenceDate)} GROUP BY fecha_consumo) AS meal_totals),
+          'trainingSessions',(SELECT COUNT(*) FROM registros_entrenamientos WHERE usuario_id=${claims.sub} AND creado_en>=${textSql(periodStart)} AND creado_en<${textSql(periodEndExclusive)}),
+          'trainingDays',(SELECT COUNT(DISTINCT DATE(creado_en)) FROM registros_entrenamientos WHERE usuario_id=${claims.sub} AND creado_en>=${textSql(periodStart)} AND creado_en<${textSql(periodEndExclusive)}),
+          'trainingMinutes',(SELECT COALESCE(SUM(duracion_minutos),0) FROM registros_entrenamientos WHERE usuario_id=${claims.sub} AND creado_en>=${textSql(periodStart)} AND creado_en<${textSql(periodEndExclusive)})
+        );`);
+        const outcomeBaseline = formatPlanOutcomeBaseline(outcomeRow ? JSON.parse(outcomeRow) : null, referenceDate);
+        const latestWeight = biometrics.find((record) => record.weightKg != null);
+        const weightDate = String(latestWeight?.measuredAt || '').slice(0, 10);
+        const weightAgeDays = (Date.parse(`${referenceDate}T00:00:00Z`) - Date.parse(`${weightDate}T00:00:00Z`)) / 86400000;
+        const freshWeight = contextData.get('hasWeight') === '1' && Number.isFinite(weightAgeDays) && weightAgeDays >= 0 && weightAgeDays <= 60;
+        if (!freshWeight) {
           reportTrainingProgress(claims.sub, data.progressId, 'plan_failed', progressRecorder.record);
           await progressRecorder.flush();
-          authError(response, 400, 'Registra al menos un peso en biometría antes de crear un plan.');
+          authError(response, 400, latestWeight
+            ? 'El peso registrado tiene más de 60 días; actualízalo en biometría antes de crear un plan.'
+            : 'Registra tu peso en biometría antes de crear un plan.');
           return;
         }
+        const planEnergy = derivePlanEnergyInputs({
+          profile: { age, sex: profile?.sex ?? null, heightCm: profile?.heightCm ?? null, restingMetabolismKcal: profile?.restingMetabolismKcal ?? null, restingMetabolismSource: profile?.restingMetabolismSource ?? null },
+          biometricRecords: biometrics, weightKg: latestWeight.weightKg, weightDate, weightSource: latestWeight.source, referenceDate,
+        });
         const previousPlanRow = contextData.get('previousPlan');
         const context = {
           hasWeight: true,
-          fechaReferencia: localCalendarDate(preferences?.timezone || 'UTC'),
+          fechaReferencia: referenceDate,
+          planObjective: derivePlanObjective(data.goals),
+          outcomeBaseline,
+          planEnergy,
           profile: { age, sex: profile?.sex ?? null, heightCm: profile?.heightCm ?? null, restingMetabolismKcal: profile?.restingMetabolismKcal ?? null, restingMetabolismSource: profile?.restingMetabolismSource ?? null },
           preferences: preferences ? {
             dietaryPattern: preferences.patronAlimentario,
@@ -1211,7 +1241,7 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
         const drafts = planDraftStore(claims.sub, runId, dbQuery, textSql);
         await drafts.begin();
         const generated = await generateTrainingPlan({ userId: claims.sub, goals: data.goals, context, progressId: runId, progressRecorder, requestOpenCode: openCodeRequest });
-        await drafts.publish(0, { goals: data.goals.trim(), plan: generated.plan, macros: generated.macros, question: generated.question, context });
+        await drafts.publish(0, { goals: data.goals.trim(), validationGoals: data.goals.trim(), plan: generated.plan, macros: generated.macros, question: generated.question, context });
         reportTrainingProgress(claims.sub, data.progressId, generated.question ? 'plan_question' : 'plan_complete', progressRecorder.record);
         await progressRecorder.flush();
         if (data.suppressNotification !== true) try { await addNotification({ userId: claims.sub, category: 'plan', state: generated.question ? 'requiere_respuesta' : 'generado', title: generated.question ? 'Plan: falta una aclaración' : 'Plan generado, aún sin guardar', message: generated.question || 'Tu plan está listo para revisar y guardar.', dbQuery, textSql }); } catch {}
@@ -1256,7 +1286,7 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
           const marker = legacy.plan.indexOf('[Estimaciones Calculadas]');
           if (marker < 0) throw Object.assign(new Error('El informe anterior no es recuperable.'), { status: 409 });
           const plan = `[Datos Registrados]\n${recordedPlanFacts(context)}\n\n${legacy.plan.slice(marker)}`;
-          await planDraftStore(claims.sub, data.runId, dbQuery, textSql).importLegacy({ goals, plan, macros, context }, legacy.expiresAt);
+          await planDraftStore(claims.sub, data.runId, dbQuery, textSql).importLegacy({ goals, validationGoals: null, plan, macros, context }, legacy.expiresAt);
         }
         json(response, 200, visiblePlan(await planDraftStore(claims.sub, data.runId, dbQuery, textSql).current()));
       } catch (error) { authError(response, error.status || 400, error.status === 409 ? error.message : 'No se pudo recuperar el borrador.'); }
@@ -1287,7 +1317,7 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
         const answers = snapshot.answers || [];
         if (snapshot.question) answers.push({ pregunta: snapshot.question, respuesta: data.changes.trim() });
         await drafts.publish(snapshot.revision, {
-          goals: snapshot.goals, context: snapshot.context, answers, plan: refined.plan, macros: refined.macros, question: refined.question,
+          goals: snapshot.goals, validationGoals: refined.validationGoals, context: refined.context || snapshot.context, answers, plan: refined.plan, macros: refined.macros, question: refined.question,
           ...(refined.question && { baseline: snapshot.baseline || (snapshot.plan ? { plan_markdown: snapshot.plan, macros_objetivo: snapshot.macros } : null), pendingChange: snapshot.pendingChange || (!snapshot.question ? data.changes.trim() : undefined) }),
         });
         reportTrainingProgress(claims.sub, data.progressId, refined.question ? 'plan_question' : 'plan_complete', progressRecorder.record);
@@ -1392,6 +1422,7 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
         const drafts = planDraftStore(claims.sub, data.runId, dbQuery, textSql);
         const draft = await drafts.claim(data.revision);
         if (draft.state === 'guardado') { json(response, 200, { ok: true, ...draft.data }); return; }
+        if (!Object.hasOwn(draft.data, 'validationGoals')) draft.data.validationGoals = null;
         const saved = await saveTrainingPlan({ ...draft.data, userId: claims.sub, requestId: data.runId, disclosure, dbQuery, textSql });
         await drafts.finish(data.revision, saved);
         if (typeof data.runId === 'string') try {
@@ -1525,7 +1556,12 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
     }
 
     if (request.method !== 'GET' && request.method !== 'HEAD') { response.writeHead(405, { Allow: 'GET, HEAD' }).end(); return; }
-    if (!files.has(pathname)) { response.writeHead(404).end('Not found'); return; }
+    if (!files.has(pathname)) {
+      const body = await readFile(path.join(__dirname, '404.html'));
+      response.writeHead(404, { 'Content-Type': contentTypes['.html'], 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+      response.end(request.method === 'HEAD' ? undefined : body);
+      return;
+    }
     let storageScope = '';
     if (['/', '/login.html', '/dashboard_nutricional.html', '/preferencias.html', '/terminos.html'].includes(pathname)) {
       let claims;

@@ -839,9 +839,14 @@
 - 2026-12-01 23:11 CST — Versión PATCH 0.1.95 para las mejoras del registro de comidas.
 - 2026-12-02 09:19 CST — Evita la aclaración redundante «qué alimentos guardar o actualizar» cuando la entrada ya contiene alimentos y cantidades completas; conserva preguntas de cantidad, corrección o destino ambiguo. Sin pruebas ejecutadas.
 - 2026-12-02 09:20 CST — Versión PATCH 0.1.96 para el commit de la corrección del flujo de comidas.
+- 2026-12-02 09:47 CST — Página 404 personalizada y servida con estado HTTP 404; agregada prueba de ruta inexistente. Sin pruebas ejecutadas.
 - 2026-12-02 11:01 CST — Progreso: agregado indicador de adherencia promedio calórica con cobertura, tendencia de peso con todas las mediciones y promedio móvil de tres lecturas, y frecuencia media semanal de entrenamientos con separación manual/dispositivo. Actualizada prueba estructural; no ejecutada.
+- 2026-12-02 14:18 CST — Análisis de planes: el servidor exige peso biométrico vigente (≤60 días), calcula y adjunta TMB/TDEE base trazables cuando los datos lo permiten, y valida frecuencia, suma de tiempos, límite de duración, progresión y alternativas. Los refinamientos validan contra las instrucciones acumuladas; añadidos casos de aceptación y pruebas, no ejecutadas.
 - 2026-12-02 11:05 CST — Versión PATCH 0.1.97 para el commit de mejoras de Progreso.
 - 2026-12-02 14:20 CST — Creada la migración idempotente 0018 con el registro BIA del 2026-11-23 para la cuenta de producción 25; documentados procedencia, marcador de hora y recuperación. No aplicada; la base de producción no fue consultada.
 - 2026-12-02 14:24 CST — Versión PATCH 0.1.98 para el commit de la migración BIA.
+- 2026-12-02 14:34 CST — Planes de entrenamiento: se incorpora objetivo estructurado sin perder texto original, cobertura de comidas/entrenamientos de 42 días y reglas explícitas de éxito/revisión con ajustes no automáticos. Añadidos criterios de evaluación y pruebas; no ejecutadas.
+- 2026-12-02 14:53 CST — Registro de comidas: los gramos del usuario prevalecen sobre la salida del modelo y ya no autorizan estimaciones genéricas; se exige intento de `websearch` para alimentos sin coincidencia local, base por 100 g y aclaración puntual de crudo/cocido. Open Food Facts y USDA siguen desactivados. Pruebas actualizadas, no ejecutadas.
 - 2026-12-03 11:40 CST — Registro de comidas: el progreso conserva y muestra en orden todas las etapas entre consultas, incluidas recuperación de sesión, búsqueda, validación, guardado y verificación. Añadidas pruebas de secuencia; no ejecutadas.
 - 2026-12-03 11:40 CST — Versión PATCH 0.1.99 por la ampliación de etapas visibles del registro de comidas.
+- 2026-12-04 11:31 CST — Corregidas expectativas y datos simulados de pruebas de planes/refinamiento y prompt de comidas; pruebas dirigidas: 79 pasaron, 0 fallaron, 10 omitidas. Versión PATCH 0.1.100 para el commit.
