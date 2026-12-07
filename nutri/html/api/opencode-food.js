@@ -14,7 +14,7 @@ const verifiedFoodSessions = new Map();
 const openFoodFactsCache = new Map();
 const openFoodFactsInflight = new Map();
 const usdaCache = new Map();
-const primedFoodSessions = new Set();
+const primedFoodSessions = new Map();
 const sourceBreakers = { off: { failures: 0, openUntil: 0 }, usda: { failures: 0, openUntil: 0 } };
 const sessionRecheckMs = 30000;
 
@@ -189,7 +189,6 @@ async function findUsdaFood(name, options = {}) {
 
 const foodSessionPermissions = [
   { permission: '*', pattern: '*', action: 'deny' },
-  { permission: 'websearch', pattern: '*', action: 'allow' },
 ];
 const openCodeErrorCodes = new Set([
   'ABORT_ERR', 'ECONNREFUSED', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'ENOTFOUND', 'EAI_AGAIN',
@@ -240,9 +239,11 @@ async function requestOpenCodePrompt(service, sessionId, body, timeoutMs) {
     { action: '*', resource: '*', effect: 'deny' },
     ...allowedTools.map((tool) => ({ action: tool, resource: '*', effect: 'allow' })),
   ];
-  const permissionUpdate = await requestBeforeDeadline('PATCH', `/api/session/${encodeURIComponent(sessionId)}`, { permissions });
-  if (permissionUpdate.status < 200 || permissionUpdate.status >= 300) {
-    throw openCodeHttpError(permissionUpdate.status, 'PATCH /api/session/{id}', 'No se pudieron actualizar las herramientas de la sesión de comidas.');
+  if (!body.fixedFoodPermissions) {
+    const permissionUpdate = await requestBeforeDeadline('PATCH', `/api/session/${encodeURIComponent(sessionId)}`, { permissions });
+    if (permissionUpdate.status < 200 || permissionUpdate.status >= 300) {
+      throw openCodeHttpError(permissionUpdate.status, 'PATCH /api/session/{id}', 'No se pudieron actualizar las herramientas de la sesión de comidas.');
+    }
   }
   const submitted = await requestBeforeDeadline('POST', promptPath, { text });
   if (submitted.status < 200 || submitted.status >= 300) throw openCodeHttpError(submitted.status, `POST ${promptPath}`, 'OpenCode no pudo aceptar el mensaje.');
@@ -429,7 +430,7 @@ async function ensureFoodOpenCodeSession({ userId, dbQuery, textSql, requestOpen
   const id = String(userId);
   if (!/^\d+$/.test(id)) throw new Error('Cuenta autenticada no válida.');
   const config = await readConfig();
-  const configFingerprint = createHash('sha256').update(JSON.stringify({ userId: id, sessionScope: 'food-conversation', contract: 'four-macros-v1', model: config.model, agent: config.agent, variant: config.variant })).digest('hex');
+  const configFingerprint = createHash('sha256').update(JSON.stringify({ userId: id, sessionScope: 'food-conversation', contract: 'four-macros-direct-v2', model: config.model, agent: config.agent, variant: config.variant })).digest('hex');
   traceFoodSession(trace, 'session_resolution_started');
   const result = (sessionId, reused) => returnMetadata ? { sessionId, reused } : sessionId;
   return withUserLock(id, async () => {
@@ -513,21 +514,22 @@ async function deleteFoodOpenCodeSession({ userId, dbQuery, requestOpenCode = op
   });
 }
 
-async function requestFoodDescription({ sessionId, description, initialDescription, conversation, comidasDisponibles = [], comidasReferencia = [], referenciaComidaSolicitada = false, foodIdentificationFirstPass = false, alimentosPendientes = [], continuacionRegistro = false, diaNutricional, genericEstimateApproved = false, retryFeedback, allowWebSearch = true, knownFoodCandidates = [], config, deadline, trace, requestOpenCode = openCodeRequest }) {
+async function requestFoodDescription({ sessionId, description, initialDescription, conversation, comidasDisponibles = [], comidasReferencia = [], referenciaComidaSolicitada = false, alimentosPendientes = [], continuacionRegistro = false, diaNutricional, retryFeedback, config, deadline, trace, requestOpenCode = openCodeRequest }) {
   config ||= await readFoodSessionConfig();
-  const system = primedFoodSessions.has(sessionId) ? null : await readFoodSystemPrompt(config.maxFoodItems);
+  const prompt = await readFoodSystemPrompt(config.maxFoodItems);
+  const system = primedFoodSessions.get(sessionId) === prompt ? null : prompt;
   const model = config.model ? { providerID: config.model.providerID, modelID: config.model.modelID } : undefined;
   const startedAt = Date.now();
-  const requestContext = { description, ...(initialDescription ? { initialDescription } : {}), ...(conversation ? { conversation } : {}), ...(diaNutricional ? { diaNutricional } : {}), ...(genericEstimateApproved ? { genericEstimateApproved: true } : {}), ...(referenciaComidaSolicitada ? { referenciaComidaSolicitada: true } : {}), ...(foodIdentificationFirstPass ? { foodIdentificationFirstPass: true } : {}), ...(retryFeedback ? { correccionFormato: retryFeedback } : {}), ...(comidasDisponibles.length ? { comidasDisponibles } : {}), ...(comidasReferencia.length ? { comidasReferencia } : {}), ...(knownFoodCandidates.length ? { knownFoodCandidates } : {}), ...(alimentosPendientes.length ? { alimentosPendientes } : {}), ...(continuacionRegistro ? { continuacionRegistro: true } : {}) };
-  const tools = genericEstimateApproved || referenciaComidaSolicitada || !allowWebSearch ? {} : { websearch: true };
+  const requestContext = { description, ...(initialDescription ? { initialDescription } : {}), ...(conversation ? { conversation } : {}), ...(diaNutricional ? { diaNutricional } : {}), ...(referenciaComidaSolicitada ? { referenciaComidaSolicitada: true } : {}), ...(retryFeedback ? { correccionFormato: retryFeedback } : {}), ...(comidasDisponibles.length ? { comidasDisponibles } : {}), ...(comidasReferencia.length ? { comidasReferencia } : {}), ...(alimentosPendientes.length ? { alimentosPendientes } : {}), ...(continuacionRegistro ? { continuacionRegistro: true } : {}) };
   const remaining = deadline == null ? config.requestTimeoutMs : Math.min(config.requestTimeoutMs, deadline - Date.now());
   if (remaining <= 0) throw Object.assign(new Error('OpenCode no respondió dentro del tiempo límite.'), { code: 'TIMEOUT' });
-  traceFoodSession(trace, 'message_sent', { stage: 'separar_alimentos', session: shortSessionId(sessionId), enabledTools: Object.keys(tools) });
+  traceFoodSession(trace, 'message_sent', { stage: 'separar_alimentos', session: shortSessionId(sessionId), enabledTools: [] });
   let result;
   try {
     result = await requestOpenCode('POST', `/session/${encodeURIComponent(sessionId)}/message`, {
       ...(system ? { system } : {}),
-      tools,
+      tools: {},
+      fixedFoodPermissions: [...verifiedFoodSessions.values()].some((session) => session.sessionId === sessionId),
       ...(model ? { model } : {}),
       ...(config.agent ? { agent: config.agent } : {}),
       ...(config.variant ? { variant: config.variant } : {}),
@@ -549,8 +551,8 @@ async function requestFoodDescription({ sessionId, description, initialDescripti
     throw openCodeHttpError(result.status, 'POST /api/session/{id}/prompt', 'OpenCode no pudo analizar la comida.');
   }
   const parts = result.data?.parts || [];
-  primedFoodSessions.add(sessionId);
-  if (primedFoodSessions.size > 200) primedFoodSessions.delete(primedFoodSessions.values().next().value);
+  primedFoodSessions.set(sessionId, prompt);
+  if (primedFoodSessions.size > 200) primedFoodSessions.delete(primedFoodSessions.keys().next().value);
   traceFoodSession(trace, 'message_received', {
     stage: 'separar_alimentos', session: shortSessionId(sessionId), durationMs: Date.now() - startedAt,
     httpStatus: result.status, messageId: result.data?.info?.id || null, partTypes: parts.map((part) => part.type),

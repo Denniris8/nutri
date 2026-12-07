@@ -413,7 +413,7 @@ test('food save rejects an invalid OpenCode response without exposing it to the 
     assert.equal(result.trace, undefined);
     assert.equal(storedSession, 'ses_private_food');
     assert.equal(sent.route, '/session/ses_private_food/message');
-    assert.deepEqual(sent.body.tools, { websearch: true });
+    assert.deepEqual(sent.body.tools, {});
     assert.equal(typeof firstSent.body.system, 'string');
     assert.match(firstSent.body.system, /Si se excede `\d+`/);
     assert.equal(sent.body.system, undefined);
@@ -648,23 +648,6 @@ test('food request sends the current description and returns OpenCode parts unch
   assert.deepEqual(reply, [{ type: 'text', text: '{"items":[],"clarificationQuestion":"Aclara la cantidad."}' }]);
 });
 
-test('food request disables web tools after the server confirms generic authorization', async () => {
-  let sent;
-  await requestFoodDescription({
-    sessionId: 'ses_private_food_generic', description: 'Sí', initialDescription: '24 g salchicha Kir', genericEstimateApproved: true,
-    requestOpenCode: async (_method, _route, body) => {
-      sent = body;
-      return { status: 200, data: { parts: [{ type: 'text', text: '{}' }] } };
-    },
-  });
-  assert.deepEqual(sent.tools, {});
-  assert.equal(JSON.parse(sent.parts[0].text).genericEstimateApproved, true);
-  assert.match(sent.system, /`genericEstimateApproved:true`/);
-  assert.match(sent.system, /una cantidad pesada.*nunca equivalen a esa autorización/i);
-  assert.match(sent.system, /no consulta Open Food Facts ni USDA/i);
-  assert.match(sent.system, /macros por 100 g[\s\S]*`macroBasis:"per_100g"`/);
-});
-
 test('the canonical food prompt is sent only with the first message of each session', async () => {
   const systems = [];
   const requestOpenCode = async (_method, _route, body) => { systems.push(body.system); return { status: 200, data: { parts: [{ type: 'text', text: '{}' }] } }; };
@@ -674,37 +657,6 @@ test('the canonical food prompt is sent only with the first message of each sess
   assert.equal(typeof systems[0], 'string');
   assert.equal(systems[1], undefined);
   assert.equal(typeof systems[2], 'string');
-});
-
-test('food identification pass disables web tools and carries exact known-food candidates', async () => {
-  let sent;
-  await requestFoodDescription({
-    sessionId: 'ses_private_food', description: 'Yogur Griego Natural', foodIdentificationFirstPass: true, allowWebSearch: false,
-    knownFoodCandidates: [{ name: 'Yogur Griego Natural', sourceName: 'Open Food Facts (dato colaborativo)' }],
-    requestOpenCode: async (_method, _route, body) => {
-      sent = body;
-      return { status: 200, data: { parts: [{ type: 'text', text: '{"items":[],"clarificationQuestion":null}' }] } };
-    },
-  });
-  assert.deepEqual(sent.tools, {});
-  const context = JSON.parse(sent.parts[0].text);
-  assert.equal(context.foodIdentificationFirstPass, true);
-  assert.deepEqual(context.knownFoodCandidates, [
-    { name: 'Yogur Griego Natural', sourceName: 'Open Food Facts (dato colaborativo)' },
-  ]);
-});
-
-test('food identification pass disables web tools and marks the canonical pass field', async () => {
-  let sent;
-  await requestFoodDescription({
-    sessionId: 'ses_private_food', description: 'Yogur Griego Natural', allowWebSearch: false, foodIdentificationFirstPass: true,
-    requestOpenCode: async (_method, _route, body) => {
-      sent = body;
-      return { status: 200, data: { parts: [{ type: 'text', text: '{"items":[],"clarificationQuestion":null}' }] } };
-    },
-  });
-  assert.deepEqual(sent.tools, {});
-  assert.equal(JSON.parse(sent.parts[0].text).foodIdentificationFirstPass, true);
 });
 
 test.skip('retired clarification flow: same-description save reprocesses an item-validation clarification', async () => {
@@ -884,11 +836,11 @@ test('OpenCode food sessions are private per authenticated user and reused on re
   const requestOpenCode = async (method, route, body) => {
     const id = route.split('/').at(-1);
     if (method === 'GET') return { status: 200, data: openCodeSessions.get(id) };
-    if (method === 'PATCH') { assert.deepEqual(body.permission, [{ permission: '*', pattern: '*', action: 'deny' }, { permission: 'websearch', pattern: '*', action: 'allow' }]); return { status: 200, data: true }; }
+    if (method === 'PATCH') { assert.deepEqual(body.permission, [{ permission: '*', pattern: '*', action: 'deny' }]); return { status: 200, data: true }; }
     if (method === 'DELETE') { openCodeSessions.delete(id); return { status: 200, data: true }; }
     created += 1;
     assert.equal(body.title, 'Registro de comidas');
-    assert.deepEqual(body.permission, [{ permission: '*', pattern: '*', action: 'deny' }, { permission: 'websearch', pattern: '*', action: 'allow' }]);
+    assert.deepEqual(body.permission, [{ permission: '*', pattern: '*', action: 'deny' }]);
     const sessionId = `ses_private${created}`;
     openCodeSessions.set(sessionId, { id: sessionId, metadata: body.metadata });
     return { status: 201, data: { id: sessionId } };
@@ -967,7 +919,7 @@ test('food sessions use OpenCode global model defaults instead of Nutri override
   });
   assert.equal(sent[0].body.model, undefined);
   assert.equal(sent[0].body.agent, undefined);
-  assert.deepEqual(sent[0].body.tools, { websearch: true });
+  assert.deepEqual(sent[0].body.tools, {});
   assert.equal(sent[0].timeout, 600000);
 });
 
@@ -1005,7 +957,7 @@ test('opening food chat does not create OpenCode sessions before the first messa
     openCodeSessions.set(sessionId, { id: sessionId, metadata: body.metadata });
     return { status: 201, data: { id: sessionId } };
   } });
-  assert.ok(requests.filter((request) => ['POST', 'PATCH'].includes(request.method)).every(({ body }) => body.permission.some((rule) => rule.permission === 'websearch' && rule.action === 'allow') && !body.permission.some((rule) => rule.permission === 'webfetch' && rule.action === 'allow')));
+  assert.ok(requests.filter((request) => ['POST', 'PATCH'].includes(request.method)).every(({ body }) => body.permission.every((rule) => rule.action === 'deny')));
 });
 
 test('food description remains saved when OpenCode is unavailable', async () => {

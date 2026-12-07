@@ -280,24 +280,6 @@ async function readFoodConversationMessages({ entryId, dbQuery }) {
   return rows ? rows.split(/\r?\n/).map((row) => JSON.parse(row)).filter((message) => !isLegacyFoodNameError(message) && !isFoodErrorMessage(message) && !isFoodIdentityRefusal(message)) : [];
 }
 
-function hasGenericEstimateApproval(messages, pendingQuestion, answer) {
-  if (/\b(?:aceptas|acepta|usar|estimaci[oó]n)\b.{0,100}\bgen[eé]ric[oa]s?\b/i.test(pendingQuestion || '')
-    && /^\s*(?:s[ií]|correcto|de acuerdo|adelante)\b/i.test(answer || '')) return true;
-  let approved = false;
-  let genericQuestionPending = false;
-  for (const message of messages) {
-    if (message.role === 'assistant') {
-      genericQuestionPending = /\b(?:aceptas|acepta|usar|estimaci[oó]n)\b.{0,100}\bgen[eé]ric[oa]s?\b/i.test(message.content);
-    } else if (message.role === 'user') {
-      if (/\b(?:no quiero|no uses|no acepto)\b.{0,40}\bgen[eé]ric[oa]s?\b|\b(?:prefiero|mejor busca)\b.{0,40}\b(?:marca|etiqueta)\b/i.test(message.content)) approved = false;
-      else if (/^\s*(?:(?:usa|usar|quiero|acepto|puedes usar)\s+)?gen[eé]ric[oa]s?\s*[.!]?\s*$|\b(?:usa|usar|quiero|acepto|puedes usar|prefiero)\b.{0,50}\bgen[eé]ric[oa]s?\b|\bno tengo (?:la )?etiqueta\b|\bsin (?:la )?etiqueta\b/i.test(message.content)
-        || genericQuestionPending && /^\s*(?:s[ií]|correcto|de acuerdo|adelante)\b/i.test(message.content)) approved = true;
-      genericQuestionPending = false;
-    }
-  }
-  return approved;
-}
-
 function isGenericEstimatePermissionQuestion(question) {
   return /(?:autoriz(?:as|a|ar)|permiso|aceptas|puedo|quieres que).{0,100}(?:estim|macros? gen[eé]ric|gen[eé]ric)/i.test(String(question || ''));
 }
@@ -623,74 +605,6 @@ function pendingFoodItemSql(entryId, item, textSql) {
   return `INSERT INTO registros_comida_items(registro_comida_id,fragmento_original,nombre_alimento,nombre_fuente_web,url_fuente_web,cita_fuente,cantidad_texto,cantidad_g,fuente_macros,metodo_energia,base_macros,estado_macros,energia_kcal,energia_449_kcal,proteina_g,carbohidratos_g,grasa_g) VALUES (${fields.join(',')})`;
 }
 
-const foodKey = (value) => String(value || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[‐‑‒–—]/g, '-').replace(/[’‘]/g, "'").trim().toLowerCase().replace(/\s+/g, ' ');
-
-async function readKnownFoods({ userId, names, dbQuery, textSql }) {
-  const unique = [...new Set((names || []).map((name) => String(name || '').trim()).filter((name) => name && name.length <= 150))].slice(0, 12);
-  const known = new Map();
-  if (!unique.length) return known;
-  const rows = await dbQuery(`SELECT JSON_OBJECT('name',i.nombre_alimento,'grams',i.cantidad_g,'macroStatus',i.estado_macros,'macroSource',i.fuente_macros,'sourceName',i.nombre_fuente_web,'sourceUrl',i.url_fuente_web,'sourceQuote',i.cita_fuente,'energyKcal',i.energia_kcal,'proteinG',i.proteina_g,'carbohydrateG',i.carbohidratos_g,'fatG',i.grasa_g) FROM (
-    SELECT i.*,ROW_NUMBER() OVER (PARTITION BY i.nombre_alimento ORDER BY e.creado_en DESC,i.id DESC) AS food_rank
-    FROM registros_comida_items i JOIN registros_comidas e ON e.id=i.registro_comida_id
-    WHERE e.usuario_id=${userId} AND e.estado='completado' AND e.creado_en >= UTC_TIMESTAMP() - INTERVAL 7 DAY
-      AND i.base_macros='per_portion' AND i.cantidad_g>0
-      AND i.energia_kcal IS NOT NULL AND i.proteina_g IS NOT NULL AND i.carbohidratos_g IS NOT NULL AND i.grasa_g IS NOT NULL
-      AND i.nombre_alimento IN (${unique.map(textSql).join(',')})
-  ) i WHERE i.food_rank=1;`);
-  for (const row of rows ? rows.split(/\r?\n/).filter(Boolean) : []) {
-    let food;
-    try { food = JSON.parse(row); } catch { continue; }
-    const key = foodKey(food.name);
-    const grams = Number(food.grams);
-    if (known.has(key) || !['declarado_usuario', 'usda_fdc', 'openfoodfacts', 'webfetch', 'websearch', 'opencode_estimado'].includes(food.macroSource) || !Number.isFinite(grams) || grams <= 0) continue;
-    const value = (field) => field == null ? null : Number(field);
-    known.set(key, {
-      name: food.name, grams, macroStatus: food.macroStatus, macroSource: food.macroSource,
-      sourceName: food.sourceName, sourceUrl: food.sourceUrl, sourceQuote: food.sourceQuote,
-      macros: { energyKcal: value(food.energyKcal), proteinG: value(food.proteinG), carbohydrateG: value(food.carbohydrateG), fatG: value(food.fatG) },
-    });
-  }
-  return known;
-}
-
-function scaleKnownMacros(food, factor, decimals) {
-  const round = 10 ** decimals;
-  return Object.fromEntries(Object.entries(food.macros).map(([key, value]) => [key, value == null ? null : Math.round(value * factor * round) / round]));
-}
-
-function knownFoodProduct(food, name) {
-  return {
-    name, macroBasis: 'per_100g', macroStatus: food.macroStatus, macroSource: food.macroSource,
-    sourceName: food.sourceName, sourceUrl: food.sourceUrl, sourceQuote: food.sourceQuote,
-    macros: scaleKnownMacros(food, 100 / food.grams, 4),
-  };
-}
-
-async function knownFoodsShortcut({ description, userId, dbQuery, textSql }) {
-  const segments = String(description || '').split(/\r?\n|;|(?<!\d),|,(?!\d)|\s+y\s+|\+/i).map((part) => part.trim()).filter(Boolean);
-  if (!segments.length || segments.length > 12) return null;
-  const parsed = segments.map((segment) => {
-    const prefix = segment.match(/^(\d+(?:[.,]\d+)?)\s*(?:g|gr|grs|gramos?)\.?\s+(?:de\s+)?(.{1,150})$/i);
-    if (prefix) return [prefix[2], prefix[1]];
-    return segment.match(/^(.{1,150}?)\s+(\d+(?:[.,]\d+)?)\s*(?:g|gr|grs|gramos?)\.?$/i)?.slice(1);
-  });
-  if (parsed.some((match) => !match)) return null;
-  const known = await readKnownFoods({ userId, names: parsed.map(([name]) => name), dbQuery, textSql });
-  const items = [];
-  for (const [rawName, rawGrams] of parsed) {
-    const food = known.get(foodKey(rawName));
-    const grams = Number(rawGrams.replace(',', '.'));
-    if (!food || !(grams > 0)) return null;
-    items.push({
-      sourceText: `${rawGrams} g de ${food.name}`, name: food.name, quantityGrams: grams, quantityText: `${grams} g`,
-      macroBasis: 'per_portion', macroStatus: food.macroStatus, macroSource: food.macroSource,
-      sourceName: food.sourceName, sourceUrl: food.sourceUrl, sourceQuote: food.sourceQuote,
-      macros: scaleKnownMacros(food, grams / food.grams, 2),
-    });
-  }
-  return items.every((item) => !foodItemIssues(item).length) ? { action: 'new', targetEntryId: null, items, clarificationQuestion: null } : null;
-}
-
 function repairEstimatedEnergy(items) {
   return items.map((item) => {
     const macros = item?.macros;
@@ -870,7 +784,6 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     let conversationMessages;
     const readConversation = () => conversationMessages ??= readFoodConversationMessages({ entryId, dbQuery });
     const declaredReply = parseDeclaredFoodShortcut(modelDescription);
-    const genericEstimateApproved = hasGenericEstimateApproval(await readConversation(), saved.question, entry.descripcion);
     const asksTimeChoice = /Hay varias comidas a esa hora|¿Te refieres a las .*a\. m\. o p\. m\./i.test(saved.question || '');
     const priorUserText = asksTimeChoice || asksSelectedDateConfirmation ? (await readConversation()).filter((message) => message.role === 'user').map((message) => message.content).join('\n') : '';
     const parsedFoodReference = parseFoodReferenceTime(entry.descripcion) || parseFoodReferenceTime(saved.description);
@@ -878,14 +791,15 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     const requestedTime = parseFoodTime(foodReference?.withoutReferenceTime || entry.descripcion) || selectedDateAnswer?.time || priorDateAnswer?.time || (priorUserText ? parseFoodTime(priorUserText) : null);
     const asksAddition = /\b(agrega|agregar|añade|añadir|incorpora|incorporar)\b/i.test(entry.descripcion);
     const reuseAsNewMeal = Boolean(foodReference) && !correctionIntent && !asksAddition;
-    const conversation = await readFoodConversationText({ entryId, dbQuery, fallback: '', excludeLatestUser: true, messages: await readConversation() });
+    const conversation = existingDraftDate || saved.question || saved.description !== entry.descripcion
+      ? await readFoodConversationText({ entryId, dbQuery, fallback: '', excludeLatestUser: true, messages: await readConversation() }) : '';
     const fastPathAllowed = !saved.question && !conversation && !reuseAsNewMeal
       && !correctionIntent && !asksAddition && entry.targetEntryId == null && !requestedTime && !foodReference
       && !isEarlyNutritionHour(localClockMinutes);
-    const directFastPath = fastPathAllowed
-      ? declaredReply || await knownFoodsShortcut({ description: modelDescription, userId, dbQuery, textSql })
-      : null;
-    const dayMeals = directFastPath ? [] : numberVisibleFoodMeals(await readFoodEntries({ userId, fecha: entry.fecha, dbQuery, textSql })).filter((record) => record.state === 'completado').map((record) => {
+    const directReply = fastPathAllowed ? declaredReply : null;
+    const needsDayMeals = !directReply && (saved.question || correctionIntent || asksAddition || requestedTime || foodReference
+      || entry.targetEntryId || saved.targetEntryId || /\b(?:comida|desayuno|almuerzo|cena|anterior|última|mism[oa])\b/i.test(modelDescription));
+    const dayMeals = !needsDayMeals ? [] : numberVisibleFoodMeals(await readFoodEntries({ userId, fecha: entry.fecha, dbQuery, textSql })).filter((record) => record.state === 'completado').map((record) => {
       const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: entry.timezone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(record.createdAt)).map(({ type, value }) => [type, value]));
       return {
         id: String(record.id), numeroComida: record.numeroComida, hora: new Intl.DateTimeFormat('es-MX', { timeZone: entry.timezone, hour: '2-digit', minute: '2-digit' }).format(new Date(record.createdAt)),
@@ -908,25 +822,17 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
       ? dayMeals.filter((meal) => requestedTime.hours.includes(meal.hour24) && (requestedTime.precision === 'hour' || requestedTime.minute === meal.minute))
       : dayMeals;
     if (requestedTime?.ambiguous && matchedMeals.length === 1) requestedTime.hours = [matchedMeals[0].hour24];
-    const needsFullMeals = Boolean(saved.question || correctionIntent || asksAddition || requestedTime || foodReference || activeTarget);
-    const mealsForModel = needsFullMeals ? matchedMeals : matchedMeals.map((meal) => ({
-      ...meal, items: meal.items.map(({ targetItemId, name, quantity, quantityGrams }) => ({ targetItemId, name, quantity, quantityGrams })),
-    }));
     const parseReply = (responseParts) => {
       try { return normalizeFoodReply(parseFoodReply(responseParts)); }
       catch (error) { if (error.code === 'FOOD_IDENTITY_REFUSAL') throw error; return null; }
     };
-    let openFoodFactsProducts = [];
     const quantityContext = [saved.description, conversation, entry.descripcion].filter(Boolean);
     const pendingMasses = [...new Set(quantityContext.flatMap(explicitFoodMasses))];
     const answeredPendingQuantity = isQuantityQuestion(saved.question) && pendingMasses.length === 1;
-    const directReply = directFastPath;
-    const foodIdentificationFirstPass = !directReply && !saved.question && !genericEstimateApproved && !reuseAsNewMeal && !correctionIntent && !activeTarget;
     let requestArgs;
     let sessionId;
     let analysisDeadline;
     let result = directReply;
-    let webSearchUsed = false;
     const requestFoodWithSessionRecovery = async (args) => {
       const send = (options = {}) => withFoodSessionLock(userId, () => requestFoodDescription({
         ...args, ...options, sessionId, deadline: analysisDeadline, trace, requestOpenCode,
@@ -955,15 +861,8 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
         }
       }
     };
-    const reusablePendingFoodCandidates = pendingFoodItems
-      .filter((item) => item?.name && item.macros
-        && ['energyKcal', 'proteinG', 'carbohydrateG', 'fatG'].every((key) => Number.isFinite(item.macros[key]))
-        && ['declarado_usuario', 'usda_fdc', 'openfoodfacts', 'webfetch', 'websearch', 'opencode_estimado'].includes(item.macroSource))
-      .map(({ name, macroBasis, macroStatus, macroSource, sourceName, sourceUrl, sourceQuote, macros }) => ({
-        name, macroBasis, macroStatus, macroSource, sourceName, sourceUrl, sourceQuote, macros,
-      }));
     if (directReply) {
-      traceFoodSession(trace, declaredReply ? 'declared_food_fast_path' : 'known_foods_reused', { itemCount: directReply.items.length });
+      traceFoodSession(trace, 'declared_food_fast_path', { itemCount: directReply.items.length });
     } else {
       if (identityRefusal) {
         await deleteFoodOpenCodeSession({ userId, dbQuery, requestOpenCode, forgetOnError: true });
@@ -974,9 +873,8 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
       sessionId = session.sessionId;
       stage = 'analysis';
       analysisDeadline = Date.now() + maxFoodResponseWaitMs;
-      requestArgs = { sessionId, description: modelDescription, initialDescription: saved.description, genericEstimateApproved, allowWebSearch: Boolean(saved.question || correctionIntent || activeTarget || !foodIdentificationFirstPass), foodIdentificationFirstPass, ...(reuseAsNewMeal ? { referenciaComidaSolicitada: true } : {}), ...(!session.reused && conversation ? { conversation } : {}), comidasDisponibles: mealsForModel, ...(reuseAsNewMeal && referenceMeals.length ? { comidasReferencia: referenceMeals } : {}), ...(reusablePendingFoodCandidates.length ? { knownFoodCandidates: reusablePendingFoodCandidates } : {}), alimentosPendientes: pendingFoodItems, continuacionRegistro: Boolean(activeTarget), diaNutricional: entry.fecha, trace, requestOpenCode };
+      requestArgs = { sessionId, description: modelDescription, initialDescription: saved.description, ...(reuseAsNewMeal ? { referenciaComidaSolicitada: true } : {}), ...(!session.reused && conversation ? { conversation } : {}), comidasDisponibles: matchedMeals, ...(reuseAsNewMeal && referenceMeals.length ? { comidasReferencia: referenceMeals } : {}), alimentosPendientes: pendingFoodItems, continuacionRegistro: Boolean(activeTarget), diaNutricional: entry.fecha, trace, requestOpenCode };
       let parts = await requestFoodWithSessionRecovery(requestArgs);
-      webSearchUsed = usedFoodWebSearch(parts);
       stage = 'parse';
       try { result = parseReply(parts); }
       catch (error) {
@@ -989,55 +887,19 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
         sessionId = renewed.sessionId;
         if (conversation) requestArgs.conversation = conversation;
         parts = await requestFoodWithSessionRecovery({ ...requestArgs, description: modelDescription });
-        webSearchUsed ||= usedFoodWebSearch(parts);
         result = parseReply(parts);
       }
-    }
-    if (result?.items?.length) result.items = applyExplicitQuantities(result.items, quantityContext, answeredPendingQuantity);
-    if (result?.items?.length && foodIdentificationFirstPass) {
-      const names = [...new Set(result.items.filter((item) => item.targetItemId == null && item.macroSource !== 'declarado_usuario' && !hasExplicitVolume(item)).map((item) => item.name).filter(Boolean))];
-      const known = await readKnownFoods({ userId, names, dbQuery, textSql });
-      const knownNames = names.filter((name) => known.has(foodKey(name)));
-      if (knownNames.length) {
-        traceFoodSession(trace, 'known_foods_reused', { itemCount: knownNames.length });
-        openFoodFactsProducts.push(...knownNames.map((name) => knownFoodProduct(known.get(foodKey(name)), name)));
-      }
-      const needsSource = (item) => item.targetItemId == null && item.macroSource !== 'declarado_usuario' && (hasExplicitVolume(item) || !known.has(foodKey(item.name)));
-      const unresolved = result.items.some(needsSource);
-      if (unresolved) {
-        requestArgs.allowWebSearch = true;
-        requestArgs.foodIdentificationFirstPass = false;
-        requestArgs.knownFoodCandidates = openFoodFactsProducts;
-        traceFoodSession(trace, 'web_resolution_started', { unresolvedCount: result.items.filter(needsSource).length });
-        const sourceRequest = 'Open Food Facts y USDA están desactivados: no los consultes. Conserva macros y procedencia de candidatos locales solo si coinciden exactamente. Para cada alimento sin candidato local, invoca websearch antes de estimar. Usa resultados únicamente si identifican exactamente alimento, variante y preparación y muestran los cuatro macros con su base; si no, usa macroSource opencode_estimado, macroStatus estimado, sin cita ni fuente inventada. No preguntes por gramos que el usuario ya indicó.';
-        let parts = await requestFoodWithSessionRecovery({ ...requestArgs, retryFeedback: sourceRequest });
-        webSearchUsed ||= usedFoodWebSearch(parts);
-        stage = 'parse';
-        result = parseReply(parts);
-        if (!webSearchUsed) {
-          parts = await requestFoodWithSessionRecovery({
-            ...requestArgs,
-            retryFeedback: `${sourceRequest} La respuesta anterior no ejecutó la búsqueda. Realiza ahora la llamada a websearch; después devuelve el objeto JSON completo.`,
-          });
-          webSearchUsed ||= usedFoodWebSearch(parts);
-          result = parseReply(parts);
-        }
-      }
-    } else if (foodIdentificationFirstPass && !result?.clarificationQuestion) {
-      requestArgs.allowWebSearch = true;
-      requestArgs.foodIdentificationFirstPass = false;
     }
     if (requestArgs && isGenericEstimatePermissionQuestion(result?.clarificationQuestion)) {
       const parts = await requestFoodWithSessionRecovery({
         ...requestArgs,
-        retryFeedback: 'No vuelvas a solicitar permiso para estimar macros. Usa websearch solo si aporta evidencia exacta y suficiente; en caso contrario, estima macros típicos razonables con macroSource opencode_estimado. Pregunta únicamente si falta identificación o una cantidad imprescindible. No inventes citas.',
+        retryFeedback: 'No vuelvas a solicitar permiso para estimar macros. Estima macros típicos razonables con macroSource opencode_estimado. Pregunta únicamente si falta identificación o una cantidad imprescindible. No inventes citas.',
       });
-      webSearchUsed ||= usedFoodWebSearch(parts);
       result = parseReply(parts);
     }
     if (reuseAsNewMeal && result) { result.action = 'new'; result.targetEntryId = null; }
     let items = applyPreviewQuantityEdits(
-      repairEstimatedEnergy(applyOpenFoodFactsMacros(applyFoodMacroReferences(applyExplicitQuantities(Array.isArray(result?.items) ? result.items : [], quantityContext, answeredPendingQuantity), referenceItems), openFoodFactsProducts)),
+      repairEstimatedEnergy(applyFoodMacroReferences(applyExplicitQuantities(Array.isArray(result?.items) ? result.items : [], quantityContext, answeredPendingQuantity), referenceItems)),
       pendingFoodItems, data.previewEdits,
     );
     if (result) result.items = items;
@@ -1050,27 +912,24 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     ];
     let replyIssues = getReplyIssues();
     const macroIssues = () => replyIssues.some((issue) => /\.macros(?:$|\.)|macro_unit_bounds|energy_unit_bounds|energy_4_4_9_mismatch/.test(issue));
-    const retryLimit = macroIssues() ? 3 : 1;
-    for (let attempt = 1; attempt <= retryLimit && (replyIssues.length || (!items.length && !result?.clarificationQuestion)); attempt++) {
-      traceFoodSession(trace, 'reply_validation_retry', { issueCount: replyIssues.length || 1, attempt });
-      const retryAllowsWebSearch = Boolean(requestArgs.allowWebSearch && (!webSearchUsed || attempt === 1));
+    if (replyIssues.length || (!items.length && !result?.clarificationQuestion)) {
+      traceFoodSession(trace, 'reply_validation_retry', { issueCount: replyIssues.length || 1, attempt: 1 });
       const parts = await requestFoodWithSessionRecovery({
-        ...requestArgs, description: modelDescription, allowWebSearch: retryAllowsWebSearch,
-        retryFeedback: `CORRECCIÓN ${attempt}/${retryLimit}: corrige la respuesta completa en JSON. Problemas: ${replyIssues.length ? replyIssues.join(', ') : 'JSON ausente o ilegible'}. Conserva alimentos, cantidades y aclaraciones confirmados en la sesión y el contexto; no repitas preguntas contestadas. Devuelve todos los campos requeridos. ${macroIssues() ? 'Debes resolver los macros obligatorios de todos los alimentos solicitados: si no hay fuente exacta utilizable, usa valores típicos razonables y marca macroSource:"opencode_estimado" y macroStatus:"estimado"; no dejes macros obligatorios nulos.' : 'No inventes información y pregunta solo si falta un dato necesario.'} Nunca inventes cantidades. Para masa usa quantityGrams; para volumen conserva quantityText y quantityGrams:null, sin convertir volumen a masa por suposición.`,
+        ...requestArgs, description: modelDescription,
+        retryFeedback: `Corrige la respuesta completa en JSON. Problemas: ${replyIssues.length ? replyIssues.join(', ') : 'JSON ausente o ilegible'}. Conserva alimentos, cantidades y aclaraciones confirmados. ${macroIssues() ? 'Estima los macros no declarados; marca macroSource:"opencode_estimado" y macroStatus:"estimado".' : 'Pregunta solo si falta un dato necesario.'} Nunca inventes cantidades. Para masa usa quantityGrams; para volumen conserva quantityText y quantityGrams:null.`,
       });
-      if (retryAllowsWebSearch) webSearchUsed ||= usedFoodWebSearch(parts);
       stage = 'parse';
       result = parseReply(parts);
       if (reuseAsNewMeal && result) { result.action = 'new'; result.targetEntryId = null; }
       items = applyPreviewQuantityEdits(
-        repairEstimatedEnergy(applyOpenFoodFactsMacros(applyFoodMacroReferences(applyExplicitQuantities(Array.isArray(result?.items) ? result.items : [], quantityContext, answeredPendingQuantity), referenceItems), openFoodFactsProducts)),
+        repairEstimatedEnergy(applyFoodMacroReferences(applyExplicitQuantities(Array.isArray(result?.items) ? result.items : [], quantityContext, answeredPendingQuantity), referenceItems)),
         pendingFoodItems, data.previewEdits,
       );
       if (result) result.items = items;
       replyIssues = getReplyIssues();
-      if ((replyIssues.length || (!items.length && !result?.clarificationQuestion)) && attempt === retryLimit) {
+      if (replyIssues.length || (!items.length && !result?.clarificationQuestion)) {
         stage = 'validation';
-        traceFoodSession(trace, 'reply_validation_failed', { stage, errorCode: 'FOOD_RESPONSE_INVALID_STRUCTURE', issueCount: replyIssues.length || 1, issueCodes: replyIssues.slice(0, 20), retries: attempt });
+        traceFoodSession(trace, 'reply_validation_failed', { stage, errorCode: 'FOOD_RESPONSE_INVALID_STRUCTURE', issueCount: replyIssues.length || 1, issueCodes: replyIssues.slice(0, 20), retries: 1 });
         throw Object.assign(new Error('OpenCode no devolvió un formato válido tras un reintento. No se guardaron los alimentos; vuelve a enviar el mensaje.'), { code: 'FOOD_RESPONSE_INVALID_STRUCTURE' });
       }
     }
@@ -1332,4 +1191,4 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
   }
 }
 
-module.exports = { applyOpenFoodFactsMacros, applyExplicitGrams, applyExplicitQuantities, applyFoodMacroReferences, applyPreviewQuantityEdits, clearFoodChatHistory, confirmedNutritionDateAnswer, deleteFoodEntry, explicitMassGrams, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, knownFoodsShortcut, localDateTimeToUtc, needsSelectedNutritionDateConfirmation, normalizeFoodReply, numberVisibleFoodMeals, parseDeclaredFoodShortcut, parseFoodReferenceTime, parseFoodReply, parseFoodTime, pendingFoodItemSql, readFoodEntries, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, saveFoodEntry, selectedNutritionDateAnswer, shouldSkipFoodSelectionQuestion, usedFoodWebSearch, validateFoodEntry, validFoodItem };
+module.exports = { applyOpenFoodFactsMacros, applyExplicitGrams, applyExplicitQuantities, applyFoodMacroReferences, applyPreviewQuantityEdits, clearFoodChatHistory, confirmedNutritionDateAnswer, deleteFoodEntry, explicitMassGrams, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, localDateTimeToUtc, needsSelectedNutritionDateConfirmation, normalizeFoodReply, numberVisibleFoodMeals, parseDeclaredFoodShortcut, parseFoodReferenceTime, parseFoodReply, parseFoodTime, pendingFoodItemSql, readFoodEntries, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, saveFoodEntry, selectedNutritionDateAnswer, shouldSkipFoodSelectionQuestion, usedFoodWebSearch, validateFoodEntry, validFoodItem };

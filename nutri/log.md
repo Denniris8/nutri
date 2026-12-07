@@ -1,3 +1,4 @@
+- 2026-12-07 14:07 CST — Registro de comidas: estimación directa en un análisis, sin búsqueda web ni consulta de macros históricos. Las etiquetas completas conservan el guardado local; se mantienen las referencias explícitas, la validación y la lectura de confirmación. Pruebas adaptadas, no ejecutadas.
 - 2026-11-23 09:25 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.90 a 0.1.91; el dashboard sigue leyendo la versión desde ese archivo.
 - 2026-11-23 09:24 CST — OpenCode: actualizadas a 2.4.0 la versión fijada del instalador y la etiqueta de imagen Docker. No se reconstruyeron ni levantaron contenedores.
 - 2026-12-04 11:34 CST — OpenCode: fijadas a 2.4.4 la versión del instalador y la etiqueta de imagen Docker. El contenedor en ejecución no se reconstruyó.
@@ -854,3 +855,4 @@
 - 2026-12-03 11:40 CST — Registro de comidas: el progreso conserva y muestra en orden todas las etapas entre consultas, incluidas recuperación de sesión, búsqueda, validación, guardado y verificación. Añadidas pruebas de secuencia; no ejecutadas.
 - 2026-12-03 11:40 CST — Versión PATCH 0.1.99 por la ampliación de etapas visibles del registro de comidas.
 - 2026-12-04 11:31 CST — Corregidas expectativas y datos simulados de pruebas de planes/refinamiento y prompt de comidas; pruebas dirigidas: 79 pasaron, 0 fallaron, 10 omitidas. Versión PATCH 0.1.100 para el commit.
+- 2026-12-07 15:12 CST — Preparación del commit de optimización del registro de comidas: VERSION incrementada de 0.1.102 a 0.1.103. La prueba con OpenCode real informa latencia y valida una sola respuesta sin herramientas; no ejecutada.

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { applyExplicitGrams, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, confirmedNutritionDateAnswer, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, knownFoodsShortcut, needsSelectedNutritionDateConfirmation, numberVisibleFoodMeals, parseDeclaredFoodShortcut, pendingFoodItemSql, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, selectedNutritionDateAnswer, usedFoodWebSearch } = require('./food-entries.js');
+const { applyExplicitGrams, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, confirmedNutritionDateAnswer, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, needsSelectedNutritionDateConfirmation, numberVisibleFoodMeals, parseDeclaredFoodShortcut, pendingFoodItemSql, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, selectedNutritionDateAnswer, usedFoodWebSearch } = require('./food-entries.js');
 
 test('accepts confirmed teaspoon and tablespoon quantities without requiring grams', () => {
   for (const quantityText of ['1 cucharadita', 'una cucharadita', '2 cditas.', '1 cucharada', 'dos cucharadas', '2 cdas.', 'una pizca', '1 taza', 'un puñado', '2 piezas']) {
@@ -159,34 +159,6 @@ test('estimated energy is recomputed with 4/4/9 only for estimated macros that d
   assert.equal(fixed.macros.energyKcal, 125);
   assert.equal(untouchedWeb.macros.energyKcal, 999);
   assert.equal(untouchedConsistent.macros.energyKcal, 130);
-});
-
-test('known foods shortcut scales previously saved macros and ignores unknown foods', async () => {
-  const textSql = (value) => `'${String(value).replace(/'/g, "''")}'`;
-  const row = JSON.stringify({ name: 'Pollo', grams: 150, macroStatus: 'estimado', macroSource: 'opencode_estimado', sourceName: null, sourceUrl: null, sourceQuote: null, energyKcal: 200, proteinG: 38, carbohydrateG: 0, fatG: 5 });
-  const dbQuery = async () => row;
-  const reply = await knownFoodsShortcut({ description: 'pollo 200 g', userId: 1, dbQuery, textSql });
-  assert.equal(reply.items[0].macros.energyKcal, 266.67);
-  assert.equal(reply.items[0].name, 'Pollo');
-  const decimalReply = await knownFoodsShortcut({ description: '150,5 g de pollo, pollo 100 g', userId: 1, dbQuery, textSql });
-  assert.deepEqual(decimalReply.items.map((item) => item.quantityGrams), [150.5, 100]);
-  let historySql;
-  await knownFoodsShortcut({ description: 'pollo 100 g', userId: 1, dbQuery: async (sql) => { historySql = sql; return row; }, textSql });
-  assert.match(historySql, /ROW_NUMBER\(\) OVER \(PARTITION BY i.nombre_alimento/);
-  assert.match(historySql, /i.food_rank=1/);
-  assert.ok(!historySql.includes('LIMIT 200'));
-  assert.equal(await knownFoodsShortcut({ description: 'Pavo 200 g', userId: 1, dbQuery, textSql }), null);
-  assert.equal(await knownFoodsShortcut({ description: 'Pollo 200 g; Pavo 100 g', userId: 1, dbQuery, textSql }), null, 'Una coincidencia parcial no debe omitir alimentos desconocidos');
-  assert.equal(await knownFoodsShortcut({ description: 'pollo asado con salsa', userId: 1, dbQuery, textSql }), null);
-});
-
-test('known food matching tolerates accents, whitespace, and typographic dashes without fuzzy item substitutions', async () => {
-  const textSql = (value) => `'${String(value).replace(/'/g, "''")}'`;
-  const row = JSON.stringify({ name: 'Pollo-asado', grams: 100, macroStatus: 'estimado', macroSource: 'opencode_estimado', energyKcal: 150, proteinG: 25, carbohydrateG: 0, fatG: 5 });
-  const dbQuery = async () => row;
-  const reply = await knownFoodsShortcut({ description: 'pollo–asado 100 g', userId: 1, dbQuery, textSql });
-  assert.equal(reply.items[0].name, 'Pollo-asado');
-  assert.equal(await knownFoodsShortcut({ description: 'pollo empanizado 100 g', userId: 1, dbQuery, textSql }), null);
 });
 
 test('pending food draft returns saved candidate items for its preview', async () => {

@@ -191,7 +191,7 @@ test('registra leche y whey con cantidades del mensaje tras respuesta inválida 
   assert.match(insert, /111,111,9,12,3\)/i);
 });
 
-for (const searchCompleted of [true, false]) test(`porciones pesadas: conserva gramos y reintenta solo sin búsqueda completada (${searchCompleted})`, async () => {
+test('porciones pesadas: estima en un análisis sin herramientas ni historial', async () => {
   const description = sausageEggDescription;
   // Macros en cero: valores sintéticos para probar el flujo, no datos nutricionales.
   const itemSpecs = [
@@ -242,32 +242,8 @@ for (const searchCompleted of [true, false]) test(`porciones pesadas: conserva g
         analysisCalls += 1;
         const context = JSON.parse(body.parts[0].text);
         assert.equal(context.description, sausageEggDescription);
-        assert.notEqual(context.genericEstimateApproved, true);
-        if (analysisCalls === 1) {
-          assert.equal(context.foodIdentificationFirstPass, true);
-          assert.equal(body.tools.websearch, undefined);
-          return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
-            action: 'new', targetEntryId: null, clarificationQuestion: null,
-            items: itemSpecs.map(([name, quantity]) => ({
-              sourceText: name, name, quantityText: quantity, quantityGrams: null, macroBasis: 'per_100g',
-              macroStatus: 'pendiente', macroSource: 'pendiente', sourceName: null, sourceUrl: null, sourceQuote: null,
-              macros: { energyKcal: null, proteinG: null, carbohydrateG: null, fatG: null },
-            })),
-          }) }] } };
-        }
-        assert.notEqual(context.foodIdentificationFirstPass, true);
-        assert.equal(body.tools.websearch, true);
-        if (analysisCalls === 2 && !searchCompleted) {
-          return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
-            action: 'new', targetEntryId: null, clarificationQuestion: null,
-            items: itemSpecs.map(([name, quantity, quantityGrams, energyKcal, proteinG, carbohydrateG, fatG]) => ({
-              sourceText: name, name, quantityText: quantity, quantityGrams, macroBasis: 'per_100g',
-              macroStatus: 'estimado', macroSource: 'opencode_estimado',
-              sourceName: null, sourceUrl: null, sourceQuote: null,
-              macros: { energyKcal, proteinG, carbohydrateG, fatG },
-            })),
-          }) }] } };
-        }
+        assert.deepEqual(body.tools, {});
+        assert.equal(context.foodIdentificationFirstPass, undefined);
         return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
           action: 'new', targetEntryId: null, clarificationQuestion: null,
           items: itemSpecs.map(([name, quantity, quantityGrams, energyKcal, proteinG, carbohydrateG, fatG]) => ({
@@ -275,7 +251,7 @@ for (const searchCompleted of [true, false]) test(`porciones pesadas: conserva g
             sourceName: null, sourceUrl: null, sourceQuote: null,
             macros: { energyKcal, proteinG, carbohydrateG, fatG },
           })),
-        }) }, { type: 'tool', name: 'websearch', state: { status: 'completed' } }] } };
+        }) }] } };
       }
       if (method === 'DELETE') return { status: 204, data: {} };
       throw new Error(`Unexpected OpenCode request: ${method} ${path}`);
@@ -291,7 +267,9 @@ for (const searchCompleted of [true, false]) test(`porciones pesadas: conserva g
   }));
 
   assert.equal(responseBody.state, 'completado');
-  assert.equal(analysisCalls, searchCompleted ? 2 : 3);
+  assert.equal(analysisCalls, 1);
+  assert.ok(statements.every((sql) => !sql.includes('food_rank')));
+  assert.equal(statements.filter((sql) => sql.includes("SELECT 'records';")).length, 1);
   assert.equal(responseBody.records[0].items.length, 3);
   assert.deepEqual(responseBody.records[0].items.map(({ name, quantityGrams }) => [name, quantityGrams]), [
     ['Salchicha Recreo Kit', 30], ['Tortillas de maíz', 100], ['Huevo revuelto cocido (6 claras, 2 yemas)', 205],
@@ -309,13 +287,9 @@ for (const searchCompleted of [true, false]) test(`porciones pesadas: conserva g
   }));
 });
 
-for (const failReadback of [false, true]) test(`historial sin modelo y confirmación guardada con fallo de lectura=${failReadback}`, async () => {
-  const description = 'Pollo 200 g; Arroz 100 g';
+for (const failReadback of [false, true]) test(`macros declarados sin modelo y confirmación guardada con fallo de lectura=${failReadback}`, async () => {
+  const description = 'Pollo | cantidad consumida: 200 g | 320 kcal; 40 g proteína; 40 g carbohidratos; 0 g grasa\nArroz | cantidad consumida: 100 g | 130 kcal; 2 g proteína; 26 g carbohidratos; 2 g grasa';
   const statements = [];
-  const known = [
-    { name: 'Pollo', grams: 100, energyKcal: 160, proteinG: 20, carbohydrateG: 20, fatG: 0 },
-    { name: 'Arroz', grams: 100, energyKcal: 130, proteinG: 2, carbohydrateG: 26, fatG: 2 },
-  ].map((food) => ({ ...food, macroStatus: 'declarado', macroSource: 'declarado_usuario' }));
   let savedItems = [];
   let completed = false;
   let modelCalls = 0;
@@ -331,7 +305,6 @@ for (const failReadback of [false, true]) test(`historial sin modelo y confirmac
       statements.push(sql);
       if (sql.includes("SELECT 'timezone';")) return 'timezone\nUTC\ndraftDate\nprior';
       if (sql.includes('INSERT INTO registros_comidas(usuario_id')) return `555\n${JSON.stringify({ state: 'borrador_chat', fecha: '2026-11-10', description, question: null, targetEntryId: null })}`;
-      if (sql.includes("JSON_OBJECT('name',i.nombre_alimento,'grams'")) return known.map((food) => JSON.stringify(food)).join('\n');
       if (sql.includes("SELECT 'records';")) {
         assert.ok(completed, 'El atajo no necesita consultar las comidas del día antes de guardar');
         if (failReadback) throw new Error('simulated_readback_failure');
@@ -381,7 +354,7 @@ test('limpieza de sesión limita espera y conserva la referencia si falla', asyn
   assert.equal(queries.length, 1, 'No debe borrar la referencia MySQL si falla el DELETE remoto');
 });
 
-test('analiza salchicha, tortillas y huevo con OpenCode real sin guardar comidas', {
+test('estima los macros en una sola respuesta real de OpenCode sin búsquedas ni guardado', {
   skip: process.env.NUTRI_TEST_REAL_EGG_ANALYSIS !== '1', timeout: 660000,
 }, async () => {
   const created = await openCodeRequest('POST', '/session', {
@@ -394,18 +367,25 @@ test('analiza salchicha, tortillas y huevo con OpenCode real sin guardar comidas
   assert.match(sessionId || '', /^ses_[A-Za-z0-9_-]{4,120}$/);
   const startedAt = performance.now();
   try {
-    const parts = await requestFoodDescription({ sessionId, description: sausageEggDescription, genericEstimateApproved: true });
+    const parts = await requestFoodDescription({ sessionId, description: sausageEggDescription });
     const reply = parseFoodReply(parts);
-    console.log(JSON.stringify({ measurement: 'food-analysis-real-opencode', description: sausageEggDescription,
-      durationMs: Number((performance.now() - startedAt).toFixed(2)), response: reply,
-      note: 'Análisis real; sin conexión MySQL ni guardado de comida. Macros no verificados independientemente.' }));
+    const durationMs = Number((performance.now() - startedAt).toFixed(2));
+    assert.equal(parts.filter((part) => part.type === 'tool').length, 0, 'El análisis no debe consultar herramientas externas');
     const items = normalizeFoodReply(reply).items;
+    assert.equal(items.length, 3);
     const egg = items.find((item) => /huevo/i.test(item.name));
     assert.ok(egg, 'La respuesta debe identificar el huevo; revisar la respuesta real si pidió aclaración');
     assert.equal(egg.quantityGrams, 235 - 30, 'El modelo debe restar la salchicha sin recibir el resultado en el mensaje');
     assert.equal(items.find((item) => /salchicha/i.test(item.name))?.quantityGrams, 30);
     assert.equal(items.find((item) => /tortilla/i.test(item.name))?.quantityGrams, 100);
-    if (!reply.clarificationQuestion) for (const item of items) assert.deepEqual(foodItemIssues(item), []);
+    assert.equal(reply.clarificationQuestion, null);
+    for (const item of items) {
+      assert.deepEqual(foodItemIssues(item), []);
+      assert.equal(item.macroSource, 'opencode_estimado');
+      assert.equal(item.macroStatus, 'estimado');
+    }
+    console.log(JSON.stringify({ measurement: 'food-analysis-real-opencode', analysisCalls: 1, toolCalls: 0, durationMs,
+      note: 'Latencia de OpenCode real; sin MySQL ni guardado. Comparar durationMs con una medición del mismo entorno y modelo anterior.' }));
   } finally {
     const deleted = await openCodeRequest('DELETE', `/session/${encodeURIComponent(sessionId)}`);
     assert.ok((deleted.status >= 200 && deleted.status < 300) || deleted.status === 404, 'No se pudo limpiar la sesión de diagnóstico');
