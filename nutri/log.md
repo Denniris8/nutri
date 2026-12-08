@@ -863,3 +863,5 @@
 - 2026-12-08 11:19 CST — Registrar comida: botón para capturar/subir etiqueta; ruta autenticada valida formato, tamaño y firma, reenvía al OCR interno y entrega al chat solo líneas de calorías, proteína, carbohidratos y grasa. Foto no persistida; pruebas añadidas, no ejecutadas.
 - 2026-12-08 11:20 CST — Preparación del commit del flujo OCR de etiquetas; versión PATCH incrementada de 0.1.103 a 0.1.104. La versión del dashboard continúa leyendo `VERSION`.
 - 2026-12-08 11:30 CST — `pull` ahora detecta cambios en OCRia, construye y recrea `nutri-OCRia-1` cuando falta, se detuvo, cambió su imagen o configuración; si no cambió, asegura que esté iniciado.
+- 2026-12-08 11:37 CST — OCRia: el CLI instalado por LiteParse no reconoce `lit models`; la descarga de pesos ahora usa la API Python documentada `models.pull("ocria-nano")`. Build no ejecutado.
+- 2026-12-08 11:38 CST — Preparación del commit de corrección de descarga del modelo OCRia; versión PATCH incrementada de 0.1.104 a 0.1.105.
