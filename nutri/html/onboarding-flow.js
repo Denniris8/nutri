@@ -2194,13 +2194,40 @@ function renderFoodChat(messages, previewItems = [], question = null) {
   const questionIndex = question ? messages.findLastIndex((message) => message.role === 'assistant' && message.content === question) : -1;
   for (const [index, message] of messages.entries()) {
     if (index === questionIndex) renderFoodPreview(previewItems);
-    appendFoodChatMessage(message.role, message.content);
+    if (index === questionIndex) appendFoodQuestion(question);
+    else appendFoodChatMessage(message.role, message.content);
   }
   if (questionIndex < 0) {
     renderFoodPreview(previewItems);
-    if (question) appendFoodChatMessage('assistant', question);
+    if (question) appendFoodQuestion(question);
   }
   scrollChatToLatest(chat);
+}
+
+function foodQuestionChoices(question) {
+  const match = question.match(/\nOpciones: ([^\n]+)$/);
+  if (!match) return [];
+  const options = match[1].split('|').map(value => value.trim());
+  return options.length >= 2 && options.length <= 3 && options.every(value => value && value.length <= 80)
+    ? options : [];
+}
+
+function appendFoodQuestion(question) {
+  const options = foodQuestionChoices(question);
+  const bubble = appendFoodChatMessage('assistant', options.length ? question.slice(0, question.lastIndexOf('\n')) : question);
+  for (const option of options) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button-muted food-quick-reply';
+    button.textContent = option;
+    button.addEventListener('click', () => {
+      if (foodPending || !foodSessionReady) return;
+      const input = document.querySelector('#foodDescription');
+      input.value = [option, input.value.trim()].filter(Boolean).join('\n');
+      void submitFoodMessage();
+    });
+    bubble.append(button);
+  }
 }
 
 function renderFoodPreview(items = []) {
@@ -2441,6 +2468,7 @@ async function submitFoodMessage(retry = null) {
   let draftRestored = false;
   let resultNotificationHandled = false;
   foodPending = true;
+  foodForm.querySelectorAll('.food-quick-reply').forEach(button => button.remove());
   updateFoodButtonLabel();
   description.value = '';
   description.disabled = true;

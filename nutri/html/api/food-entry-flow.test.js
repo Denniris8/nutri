@@ -192,12 +192,12 @@ test('registra leche y whey con cantidades del mensaje tras respuesta inválida 
 });
 
 test('porciones pesadas: estima en un análisis sin herramientas ni historial', async () => {
-  const description = sausageEggDescription;
-  // Macros en cero: valores sintéticos para probar el flujo, no datos nutricionales.
+  const description = '28g salchicha con pavo fud,100g tortillas de maíz 5 tortillas, 240g huevo cocido menos el peso de la salchicha 6 claras 2 yemas';
+  // El modelo devuelve el peso de la salchicha también para el huevo. Macros sintéticos por 100 g.
   const itemSpecs = [
-    ['Salchicha Recreo Kit', '30 g', 30, 0, 0, 0, 0],
+    ['Salchicha con pavo FUD', '28 g', 28, 0, 0, 0, 0],
     ['Tortillas de maíz', '100 g (5 tortillas)', 100, 0, 0, 0, 0],
-    ['Huevo revuelto cocido (6 claras, 2 yemas)', '205 g', 205, 0, 0, 0, 0],
+    ['Huevo cocido (6 claras, 2 yemas)', '28 g', 28, 100, 10, 6, 4],
   ];
   let savedItems = [];
   const statements = [];
@@ -241,7 +241,7 @@ test('porciones pesadas: estima en un análisis sin herramientas ni historial', 
       if (method === 'POST' && path.endsWith('/message')) {
         analysisCalls += 1;
         const context = JSON.parse(body.parts[0].text);
-        assert.equal(context.description, sausageEggDescription);
+        assert.equal(context.description, description);
         assert.deepEqual(body.tools, {});
         assert.equal(context.foodIdentificationFirstPass, undefined);
         return { status: 200, data: { parts: [{ type: 'text', text: JSON.stringify({
@@ -272,8 +272,11 @@ test('porciones pesadas: estima en un análisis sin herramientas ni historial', 
   assert.equal(statements.filter((sql) => sql.includes("SELECT 'records';")).length, 1);
   assert.equal(responseBody.records[0].items.length, 3);
   assert.deepEqual(responseBody.records[0].items.map(({ name, quantityGrams }) => [name, quantityGrams]), [
-    ['Salchicha Recreo Kit', 30], ['Tortillas de maíz', 100], ['Huevo revuelto cocido (6 claras, 2 yemas)', 205],
+    ['Salchicha con pavo FUD', 28], ['Tortillas de maíz', 100], ['Huevo cocido (6 claras, 2 yemas)', 212],
   ]);
+  const egg = responseBody.records[0].items[2];
+  assert.deepEqual([egg.energyKcal, egg.proteinG, egg.carbohydrateG, egg.fatG], [212, 21.2, 12.72, 8.48]);
+  assert.match(responseBody.message, /240 − 28 = 212 g/);
   assert.ok(statements.some((sql) => sql.includes('INSERT INTO registros_comida_items(')));
   assert.deepEqual(Object.keys(responseBody.records[0].items[0]).filter((key) => /Kcal$|G$/.test(key)).sort(), ['carbohydrateG', 'energyKcal', 'fatG', 'proteinG']);
   assert.ok(statements.every((sql) => !sql.includes('analisis_progreso_eventos')), 'El progreso de comidas debe permanecer en memoria, sin escrituras MySQL');

@@ -44,6 +44,12 @@ class Element {
 
 const settle = async () => { for (let turn = 0; turn < 10; turn += 1) await new Promise(setImmediate); };
 
+test('solo ofrece botones para aclaraciones con alternativas explícitas', () => {
+  const { evaluate } = loadFlow();
+  assert.deepEqual([...evaluate(`foodQuestionChoices('¿Cómo pesaste el arroz?\\nOpciones: En crudo | Ya cocido')`)], ['En crudo', 'Ya cocido']);
+  assert.deepEqual([...evaluate(`foodQuestionChoices('¿Cuántos gramos de arroz consumiste?')`)], []);
+});
+
 function loadFlow(search = '', fetchOverride, options = {}) {
   const ids = [
     'loginForm', 'loginEmail', 'loginPassword', 'forgotPasswordButton', 'registerForm', 'errorMessage', 'cancelRegister',

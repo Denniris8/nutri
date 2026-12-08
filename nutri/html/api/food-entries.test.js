@@ -1,11 +1,32 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { applyExplicitGrams, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, confirmedNutritionDateAnswer, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, needsSelectedNutritionDateConfirmation, numberVisibleFoodMeals, parseDeclaredFoodShortcut, pendingFoodItemSql, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, selectedNutritionDateAnswer, usedFoodWebSearch } = require('./food-entries.js');
+const { applyExplicitGrams, applyExplicitQuantities, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, confirmedNutritionDateAnswer, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, needsSelectedNutritionDateConfirmation, numberVisibleFoodMeals, parseDeclaredFoodShortcut, pendingFoodItemSql, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, selectedNutritionDateAnswer, usedFoodWebSearch } = require('./food-entries.js');
 
 test('accepts confirmed teaspoon and tablespoon quantities without requiring grams', () => {
   for (const quantityText of ['1 cucharadita', 'una cucharadita', '2 cditas.', '1 cucharada', 'dos cucharadas', '2 cdas.', 'una pizca', '1 taza', 'un puñado', '2 piezas']) {
     assert.equal(hasExplicitVolume({ quantityGrams: null, quantityText }), true);
   }
+});
+
+test('subtracts the weighed sausage from the egg total instead of reusing the sausage weight', () => {
+  const description = '28g salchicha con pavo fud, 100g tortillas de maíz 5 tortillas, 240g huevo cocido menos el peso de la salchicha 6 claras 2 yemas';
+  const items = [
+    { name: 'Salchicha con pavo Fud', quantityGrams: 28, quantityText: '28 g' },
+    { name: 'Tortillas de maíz', quantityGrams: 100, quantityText: '100 g' },
+    { name: 'Huevo cocido (6 claras, 2 yemas)', quantityGrams: 28, quantityText: '28 g' },
+  ];
+
+  applyExplicitQuantities(items, description);
+
+  assert.deepEqual(items.map(({ quantityGrams }) => quantityGrams), [28, 100, 212]);
+  assert.equal(items[2].quantityText, '212 g');
+});
+
+test('pide el peso a restar si solo el modelo dio gramos para ese ingrediente', () => {
+  const items = [{ name: 'Salchicha', quantityGrams: 28 }, { name: 'Huevo', quantityGrams: 240 }];
+  applyExplicitQuantities(items, 'salchicha, 240g huevo menos el peso de la salchicha');
+  assert.equal(items[1].quantityGrams, null);
+  assert.match(items[1].deductionQuestion, /cuántos gramos de Salchicha/);
 });
 
 test('confirms a mismatched selected nutrition date only during 00:00-03:59', () => {

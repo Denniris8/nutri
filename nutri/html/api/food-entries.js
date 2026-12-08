@@ -479,15 +479,19 @@ function hasExplicitVolume(item) {
     && /\b(?:\d+(?:[.,]\d+)?|un(?:a|o)?|dos|tres|cuatro|cinco)\s*(?:ml|millilitros?|cucharaditas?|cditas?|cucharadas?|cdas?|pizcas?|tazas?|vasos?|puñados?|piezas?|rebanadas?|cucharones?)\b/i.test(item.quantityText);
 }
 
+function foodSegments(text) {
+  return String(text || '').split(/(?<!\d),|,(?!\d)|[;\n]|\b(?:y|e|and)\b/i);
+}
+
 function explicitFoodMeasures(descriptions) {
   const measures = [];
   for (const text of Array.isArray(descriptions) ? descriptions : [descriptions]) {
-    for (const segment of String(text || '').split(/[,;]|\b(?:y|e|and)\b/i)) {
+    for (const segment of foodSegments(text)) {
+      if (/\b(?:menos|resta|descuenta|descontando)\b/i.test(segment)) continue;
       for (const match of segment.matchAll(/(?:^|[^\d])(\d+(?:[.,]\d+)?)\s*(kg|kilogramos?|gr|g|gramos?|ml|mililitros?)\b/gi)) {
         const value = Number(match[1].replace(',', '.'));
         const unit = match[2].toLowerCase();
         const context = segment.replace(/^\s*(?:usuario|asistente):\s*/i, '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-        if (/\b(?:menos|resta|descuenta|descontando)\b/.test(context)) continue;
         if (Number.isFinite(value) && value > 0) measures.push({ value, unit, segment: context });
       }
     }
@@ -497,6 +501,7 @@ function explicitFoodMeasures(descriptions) {
 
 function applyExplicitQuantities(items, descriptions, allowUniqueMass = false) {
   const measures = explicitFoodMeasures(descriptions);
+  const originalGrams = new Map(items.map((item) => [item, item?.quantityGrams]));
   const terms = (value) => new Set(String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 2));
   const groupedMeasures = new Map();
   for (const measure of measures) {
@@ -529,6 +534,42 @@ function applyExplicitQuantities(items, descriptions, allowUniqueMass = false) {
       && items.filter((candidate) => candidate?.quantityGrams == null && !hasExplicitVolume(candidate)).length === 1) {
       const masses = [...new Set(measures.filter((measure) => /^(?:kg|kilogramos?|gr|g|gramos?)$/.test(measure.unit)).map((measure) => measure.value * (/^(?:kg|kilogramos?)$/.test(measure.unit) ? 1000 : 1)))];
       if (masses.length === 1) { item.quantityGrams = masses[0]; item.quantityText = `${masses[0]} g`; }
+    }
+  }
+  const segments = (Array.isArray(descriptions) ? descriptions : [descriptions]).flatMap(foodSegments).map((part) => part.trim());
+  for (const [index, segment] of segments.entries()) {
+    const deduction = segment.match(/(\d+(?:[.,]\d+)?\s*(?:kg|kilogramos?|gr|g|gramos?))\s+(.+?)\s+menos\s+(?:el\s+)?peso\s+(?:del\s+|de\s+(?:la\s+|el\s+)?)(.+)/i);
+    if (deduction) {
+      const [, grossWeight, targetName, deductedText] = deduction;
+      const findItem = (name) => {
+        const wanted = terms(name);
+        const matches = items.map((item) => ({ item, score: [...wanted].filter((word) => terms(item?.name).has(word)).length }))
+          .filter(({ score }) => score).sort((a, b) => b.score - a.score);
+        return matches.length && (!matches[1] || matches[0].score > matches[1].score) ? matches[0].item : null;
+      };
+      const target = findItem(targetName);
+      const deducted = findItem(deductedText.replace(/\s+\d.*$/, ''));
+      if (!target) continue;
+      if (segments.slice(index + 1).some((later) => later === segment
+        || (!/\bmenos\b/i.test(later) && explicitFoodMasses(later).length === 1 && findItem(later) === target))) continue;
+      const weights = new Set(measures.filter((measure) => deducted && findItem(measure.segment) === deducted)
+        .map(({ value, unit }) => explicitMassGrams(`${value} ${unit}`)).filter((grams) => grams != null));
+      const weight = weights.size === 1 ? [...weights][0] : null;
+      const total = explicitMassGrams(grossWeight);
+      if (!weight || !total || total <= weight || target === deducted) {
+        target.quantityGrams = null;
+        target.quantityText = null;
+        target.deductionQuestion = `Para calcular el peso neto de ${target.name}, ¿cuántos gramos de ${deducted?.name || deductedText.trim()} se deben restar de ${grossWeight}?`;
+        continue;
+      }
+      const net = roundFoodDecimal(total - weight, 3);
+      const original = originalGrams.get(target);
+      if (target.macroBasis === 'per_portion' && original > 0 && target.macros) {
+        target.macros = Object.fromEntries(Object.entries(target.macros).map(([key, value]) => [key, value == null ? null : value * net / original]));
+      }
+      target.quantityGrams = net;
+      target.quantityText = `${net} g`;
+      target.weightCalculation = `${total} − ${weight} = ${net} g`;
     }
   }
   return items;
@@ -585,6 +626,8 @@ function applyPreviewQuantityEdits(items, pendingItems, edits) {
     item.sourceQuote = prior.sourceQuote;
     item.quantityGrams = quantityGrams;
     item.quantityText = edit.quantityText.trim();
+    delete item.weightCalculation;
+    delete item.deductionQuestion;
   }
   return items;
 }
@@ -616,7 +659,8 @@ function repairEstimatedEnergy(items) {
 }
 
 function saveFoodEntry(args) {
-  return withFoodOperationLock(args.userId, () => saveFoodEntryUnlocked(args));
+  const receivedAt = performance.now();
+  return withFoodOperationLock(args.userId, () => saveFoodEntryUnlocked(args, receivedAt));
 }
 
 function repeatedFoodItem(original, grams) {
@@ -665,15 +709,28 @@ COMMIT;`);
   return entry.fecha;
 }
 
-async function saveFoodEntryUnlocked({ response, data, userId, dbQuery, textSql, json, requestOpenCode, now = () => new Date() }) {
+async function saveFoodEntryUnlocked({ response, data, userId, dbQuery, textSql, json: sendJson, requestOpenCode, now = () => new Date() }, receivedAt) {
+  let sessionStart, saveStart;
+  let sessionMs = 0, analysisMs = 0, saveMs = 0;
+  let resumedClarification = false;
+  const trace = { id: randomUUID(), events: [] };
+  const json = (res, status, body) => {
+    const end = performance.now();
+    traceFoodSession(trace, 'request_timing', {
+      outcome: body.state || 'error', resumedClarification, totalMs: Math.round(end - receivedAt),
+      sessionMs: Math.round(sessionMs + (sessionStart == null ? 0 : end - sessionStart)),
+      analysisMs, saveMs: Math.round(saveMs + (saveStart == null ? 0 : end - saveStart)),
+    });
+    sendJson(res, status, body);
+  };
   const suppressNotification = data?.suppressNotification === true;
   if (!/^\d+$/.test(String(userId))) { json(response, 400, { error: 'Cuenta no válida.' }); return; }
   let entry;
   try { entry = validateFoodEntry(data); }
   catch (error) { json(response, error.status || 400, { error: error.message }); return; }
 
-  const trace = { id: randomUUID(), events: [] };
   if (data.repeat != null) {
+    saveStart = performance.now();
     try {
       const fecha = await saveRepeatedFood({ repeat: data.repeat, entry, userId, dbQuery, textSql });
       json(response, 200, { state: 'completado', fecha, message: `Copia guardada para ${fecha}.` });
@@ -683,7 +740,20 @@ async function saveFoodEntryUnlocked({ response, data, userId, dbQuery, textSql,
     }
     return;
   }
-  trace.onEvent = (event) => reportFoodProgress(userId, entry.requestId, event);
+  trace.onEvent = (event, details) => {
+    if (event === 'session_resolution_started') sessionStart = performance.now();
+    if ((event === 'session_ready' || event === 'session_resolution_failed') && sessionStart != null) {
+      sessionMs += performance.now() - sessionStart;
+      sessionStart = undefined;
+    }
+    if (event === 'message_received' || event === 'message_failed') analysisMs += details.durationMs || 0;
+    if (event === 'reply_validated') saveStart = performance.now();
+    if (event === 'items_saved' && saveStart != null) {
+      saveMs += performance.now() - saveStart;
+      saveStart = undefined;
+    }
+    reportFoodProgress(userId, entry.requestId, event);
+  };
   traceFoodSession(trace, 'save_received');
   let entryId;
   let committed = false;
@@ -724,6 +794,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     traceFoodSession(trace, 'entry_saved', { entryId });
 
     const saved = JSON.parse(savedRow);
+    resumedClarification = Boolean(saved.question);
     if (saved.state === 'completado') {
       json(response, 200, { state: 'completado', entryId, requestId: entry.requestId, fecha: saved.fecha, records: await readFoodEntries({ userId, fecha: saved.fecha, dbQuery, textSql }), message: 'Esta comida ya estaba guardada.' });
       return;
@@ -826,7 +897,10 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
       try { return normalizeFoodReply(parseFoodReply(responseParts)); }
       catch (error) { if (error.code === 'FOOD_IDENTITY_REFUSAL') throw error; return null; }
     };
-    const quantityContext = [saved.description, conversation, entry.descripcion].filter(Boolean);
+    const deductionIngredient = saved.question?.match(/¿cuántos gramos de (.+?) se deben restar de /i)?.[1];
+    const currentQuantity = deductionIngredient && explicitMassGrams(entry.descripcion) ? `${entry.descripcion} ${deductionIngredient}` : entry.descripcion;
+    const priorDescriptions = conversation ? (await readConversation()).filter((message) => message.role === 'user').map((message) => message.content) : [];
+    const quantityContext = [saved.description, ...priorDescriptions, currentQuantity].filter(Boolean);
     const pendingMasses = [...new Set(quantityContext.flatMap(explicitFoodMasses))];
     const answeredPendingQuantity = isQuantityQuestion(saved.question) && pendingMasses.length === 1;
     let requestArgs;
@@ -1037,6 +1111,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
       createdAt = hour == null ? null : localDateTimeToUtc(calendarDate, hour, effectiveTime.minute, entry.timezone)?.replace(/:00$/, selectedDateAnswer?.lastSecond ? ':59' : ':00');
       if (!createdAt) clarification = [clarification, 'Esa hora no existe en la fecha seleccionada por el cambio de horario. Confirma una hora válida.'].filter(Boolean).join(' ');
     }
+    clarification = items.find((item) => item.deductionQuestion)?.deductionQuestion || clarification;
     const itemIssues = items.map(foodItemIssues);
     const invalidItems = clarification ? 0 : itemIssues.filter((issues) => issues.length).length;
     if (!clarification && !invalidItems && items.some((item) => item.quantityGrams == null && !hasExplicitVolume(item))) {
@@ -1087,7 +1162,8 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
       ? `Se corrigieron alimentos de la comida de las ${targetMeal?.hora || 'la hora seleccionada'}.`
       : append ? `Alimentos añadidos a la comida de las ${targetMeal?.hora || 'la hora seleccionada'}.`
       : `Registro completado: ${items.length} alimento${items.length === 1 ? '' : 's'} guardado${items.length === 1 ? '' : 's'}${createdAt && effectiveTime ? ` a las ${formatFoodTime(effectiveTime.hours[0], effectiveTime.minute)}` : ''}.`)
-      + (estimatedItems ? ` Incluye ${estimatedItems} alimento${estimatedItems === 1 ? '' : 's'} con macros estimados.` : '');
+      + (estimatedItems ? ` Incluye ${estimatedItems} alimento${estimatedItems === 1 ? '' : 's'} con macros estimados.` : '')
+      + items.filter((item) => item.weightCalculation).map((item) => ` ${item.name}: ${item.weightCalculation}.`).join('');
     let draftMessages = [];
     if (append || updating) {
       const messages = await dbQuery(`SELECT JSON_OBJECT('role',role,'content',contenido) FROM registros_comida_interacciones WHERE registro_comida_id=${entryId} ORDER BY id;`);
