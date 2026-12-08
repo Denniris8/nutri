@@ -9,6 +9,7 @@ after=$(git -C "$root" rev-parse HEAD)
 mysql_changed=0
 nutri_changed=0
 opencode_changed=0
+ocria_changed=0
 changed_files=$(git -C "$root" diff --name-only "$before" "$after" -- nutri/ garmin-connect-mcp/)
 while IFS= read -r file; do
   case "$file" in
@@ -25,6 +26,9 @@ while IFS= read -r file; do
     nutri/docker/opencode/*)
       opencode_changed=1
       ;;
+    nutri/docker/ocria/*)
+      ocria_changed=1
+      ;;
     nutri/*|garmin-connect-mcp/*)
       nutri_changed=1
       ;;
@@ -40,6 +44,16 @@ if printf '%s\n' "$changed_files" | grep -qx 'nutri/docker-compose.yml'; then
     awk '/^  opencode:$/ { capture=1 } capture && /^  [^ ]/ && !/^  opencode:$/ { exit } capture { print }')
   if [ "$opencode_before" != "$opencode_after" ]; then
     opencode_changed=1
+  fi
+fi
+
+if printf '%s\n' "$changed_files" | grep -qx 'nutri/docker-compose.yml'; then
+  ocria_before=$(git -C "$root" show "$before:nutri/docker-compose.yml" |
+    awk '/^  ocria:$/ { capture=1 } capture && /^  [^ ]/ && !/^  ocria:$/ { exit } capture { print }')
+  ocria_after=$(git -C "$root" show "$after:nutri/docker-compose.yml" |
+    awk '/^  ocria:$/ { capture=1 } capture && /^  [^ ]/ && !/^  ocria:$/ { exit } capture { print }')
+  if [ "$ocria_before" != "$ocria_after" ]; then
+    ocria_changed=1
   fi
 fi
 
@@ -70,6 +84,22 @@ if [ -n "$opencode_container" ]; then
   fi
 fi
 
+ocria_container=$(compose_nutri ps --all -q ocria)
+if [ -z "$ocria_container" ]; then
+  ocria_changed=1
+else
+  ocria_running=$(docker inspect --format '{{.State.Running}}' "$ocria_container")
+  ocria_running_image=$(docker inspect --format '{{.Config.Image}}' "$ocria_container")
+  ocria_desired_image=$(awk '
+    /^  ocria:$/ { capture=1; next }
+    capture && /^  [^ ]/ { exit }
+    capture && /^    image:/ { print $2; exit }
+  ' "$root/nutri/docker-compose.yml")
+  if [ "$ocria_running" != true ] || [ -n "$ocria_desired_image" ] && [ "$ocria_running_image" != "$ocria_desired_image" ]; then
+    ocria_changed=1
+  fi
+fi
+
 if [ "$mysql_changed" -eq 1 ]; then
   compose_nutri pull mysql
   compose_nutri up -d mysql
@@ -82,6 +112,13 @@ fi
 if [ "$opencode_changed" -eq 1 ]; then
   compose_nutri build --pull opencode
   compose_nutri up -d --no-deps --force-recreate opencode
+fi
+
+if [ "$ocria_changed" -eq 1 ]; then
+  compose_nutri build --pull ocria
+  compose_nutri up -d --no-deps --force-recreate ocria
+else
+  compose_nutri up -d ocria
 fi
 
 nutri_container=$(compose_nutri ps --all -q nutri)

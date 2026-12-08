@@ -862,3 +862,4 @@
 - 2026-12-08 11:05 CST — Añadido servicio OCRia-nano-1 en `nutri-OCRia-1`: API local `POST /ocr` para imágenes, LiteParse con pesos descargados en la imagen, límites de tamaño y ejecución no privilegiada. Pruebas añadidas, no ejecutadas.
 - 2026-12-08 11:19 CST — Registrar comida: botón para capturar/subir etiqueta; ruta autenticada valida formato, tamaño y firma, reenvía al OCR interno y entrega al chat solo líneas de calorías, proteína, carbohidratos y grasa. Foto no persistida; pruebas añadidas, no ejecutadas.
 - 2026-12-08 11:20 CST — Preparación del commit del flujo OCR de etiquetas; versión PATCH incrementada de 0.1.103 a 0.1.104. La versión del dashboard continúa leyendo `VERSION`.
+- 2026-12-08 11:30 CST — `pull` ahora detecta cambios en OCRia, construye y recrea `nutri-OCRia-1` cuando falta, se detuvo, cambió su imagen o configuración; si no cambió, asegura que esté iniciado.
