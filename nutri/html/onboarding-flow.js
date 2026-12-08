@@ -2136,6 +2136,83 @@ let foodSessionPreparing = false;
 let foodOpenCodeSessionActive = false;
 let foodSessionGeneration = 0;
 let foodAudioContext;
+let foodPhotoPending = false;
+function foodMacroLines(text) {
+  const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const nutrient = /(?:calor(?:ies|[ií]as?)|kcal|energy|energ[ií]a|prote[ií]nas?|proteins?|carbohydrates?|carbohidratos?|total\s+carbs?|hidratos?\s+de\s+carbono|total\s+fat|grasas?\s+totales?|\bfat\b|grasas?)/i;
+  const excluded = /saturated|grasas?\s+saturadas?|trans\s+fat|grasas?\s+trans|calor(?:ies|[ií]as?)\s+(?:from|de)\s+fat|calor[ií]as?\s+de\s+grasa|fiber|fibra|sugar|az[uú]car/i;
+  const result = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    if (lines[index].includes('|')) {
+      const cells = lines[index].split('|').map(cell => cell.trim());
+      for (let cell = 0; cell < cells.length - 1; cell += 1) {
+        if (nutrient.test(cells[cell]) && !excluded.test(cells[cell])) result.push(`${cells[cell]} ${cells[cell + 1]}`);
+      }
+      continue;
+    }
+    if (!nutrient.test(lines[index]) || excluded.test(lines[index])) continue;
+    result.push(lines[index]);
+    if (!/\d/.test(lines[index]) && /\d/.test(lines[index + 1] || '')) result.push(lines[++index]);
+  }
+  return [...new Set(result)].join('\n');
+}
+
+document.querySelector('#takeFoodPhotoButton')?.addEventListener('click', () => {
+  if (!foodSessionReady || foodPending || foodPhotoPending) {
+    notifyApp('Espera a que el borrador de comida esté listo para leer una foto.', 'info');
+    return;
+  }
+  document.querySelector('#foodPhotoInput')?.click();
+});
+document.querySelector('#foodPhotoInput')?.addEventListener('change', async (event) => {
+  const input = event.currentTarget;
+  const photo = input.files?.[0];
+  input.value = '';
+  if (!photo) return;
+  if (photo.size > 10 * 1024 * 1024) {
+    notifyApp('La foto supera el límite de 10 MB.', 'error');
+    return;
+  }
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/tiff'].includes(photo.type)) {
+    notifyApp('Elige una imagen JPEG, PNG, WebP o TIFF.', 'error');
+    return;
+  }
+  if (!foodSessionReady || foodPending || foodPhotoPending) return;
+  const button = document.querySelector('#takeFoodPhotoButton');
+  const saveButton = document.querySelector('#saveFoodButton');
+  const feedback = document.querySelector('#foodEntryFeedback');
+  const description = document.querySelector('#foodDescription');
+  foodPhotoPending = true;
+  button.disabled = true;
+  saveButton.disabled = true;
+  feedback.textContent = 'Leyendo la etiqueta…';
+  try {
+    const response = await fetch('/api/food-ocr', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': photo.type },
+      body: photo,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || 'No se pudo leer la foto.');
+    const recognizedText = typeof result.text === 'string' ? foodMacroLines(result.text) : '';
+    if (!recognizedText) throw new Error('No se reconocieron claramente calorías, proteínas, carbohidratos o grasas en la etiqueta.');
+    const ocrMessage = `Valores de etiqueta leídos por OCR (solo calorías/energía, proteínas, carbohidratos y grasas):\n${recognizedText}`;
+    const combined = [description.value.trim(), ocrMessage].filter(Boolean).join('\n\n');
+    if (combined.length > 5000) throw new Error('El texto reconocido excede el límite del chat; escribe solo los valores de macros.');
+    description.value = combined;
+    feedback.textContent = 'Revisa el texto reconocido y envíalo al chat para continuar.';
+    description.focus();
+    notifyApp('Foto leída. Revisa los macros reconocidos y envíalos al chat.', 'success');
+  } catch (error) {
+    feedback.textContent = error.message || 'No se pudo leer la foto.';
+    notifyApp(feedback.textContent, 'error');
+  } finally {
+    foodPhotoPending = false;
+    button.disabled = false;
+    saveButton.disabled = !foodSessionReady || foodPending;
+  }
+});
 
 function unlockFoodAudio() {
   try {
@@ -2392,7 +2469,7 @@ function closeFoodDialog() { updateFoodButtonLabel(); foodDialog.close(); }
 async function discardFoodDraft() {
   const description = document.querySelector('#foodDescription');
   const saveButton = document.querySelector('#saveFoodButton');
-  if (foodPending || foodSessionPreparing || !foodSessionReady) { notifyApp('Espera a que el borrador esté disponible para descartarlo.', 'info'); return; }
+  if (foodPending || foodPhotoPending || foodSessionPreparing || !foodSessionReady) { notifyApp('Espera a que el borrador esté disponible para descartarlo.', 'info'); return; }
   if (!await confirmFlowExit('Se eliminarán este borrador y su conversación. La comida original se conserva. ¿Descartar?')) return;
   const generation = ++foodSessionGeneration;
   foodSessionReady = false;
@@ -2444,7 +2521,7 @@ foodForm?.addEventListener('submit', (event) => {
 });
 
 async function submitFoodMessage(retry = null) {
-  if (foodPending || !foodSessionReady) return;
+  if (foodPending || foodPhotoPending || !foodSessionReady) return;
   await calendarDayReady;
   if (foodPending || !foodSessionReady) return;
   const feedback = document.querySelector('#foodEntryFeedback');

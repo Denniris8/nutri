@@ -434,6 +434,30 @@ test('food save rejects an invalid OpenCode response without exposing it to the 
   assert.ok(queries.some((sql) => sql.includes('INSERT INTO registros_comidas')));
 });
 
+test('food OCR proxy requires the authenticated session and forwards only bounded image uploads', async () => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+  let forwarded;
+  await withServer(async (sql) => sql.includes('SELECT s.usuario_id') ? '27' : '', async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await fetch(`${base}/api/food-ocr`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: base, 'Content-Type': 'image/jpeg' },
+      body: image,
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { text: 'Calories 100; Protein 5 g' });
+  }, {
+    fetchImpl: async (url, options) => {
+      forwarded = { url, options };
+      return new Response(JSON.stringify({ text: 'Calories 100; Protein 5 g' }), { status: 200 });
+    },
+  });
+  assert.equal(forwarded.url, 'http://ocria:8000/ocr');
+  assert.equal(forwarded.options.method, 'POST');
+  assert.equal(forwarded.options.headers['Content-Type'], 'image/jpeg');
+  assert.deepEqual(forwarded.options.body, image);
+});
+
 test('food day query returns only authenticated user records for the selected date', async () => {
   const queries = [];
   const records = [

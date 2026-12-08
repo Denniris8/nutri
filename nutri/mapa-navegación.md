@@ -40,6 +40,7 @@
 | Registro, validación, consulta y borradores de comidas | `food-entries.js` | `food-entries*.test.js`, `food-entry-flow.test.js`, `server.test.js` |
 | Conexión OpenCode, fuentes alimentarias y sesión de comidas | `opencode-food.js` | `server.test.js`, pruebas de flujo de comidas |
 | Chat del chef | `chef-chat.js` | `chef-chat.test.js` |
+| OCR local de etiquetas con OCRia-nano-1 | `POST /api/food-ocr` autenticado en `html/server.js`; servicio interno `ocria` en `docker-compose.yml`; captura y filtrado de cuatro macros en `onboarding-flow.js` |
 | Análisis y registro de entrenamientos, pasos y energía | `training-entries.js` | `training-entries.test.js`, `server.test.js` |
 | Planes: generación, refinamiento y sesión pendiente | `training-analysis.js` | `training-analysis.test.js`, `training-plan.test.js`, `server.test.js` |
 | Recuperación temporal de planes (24 h), propiedad y revisión | `html/api/plan-drafts.js`; `POST /api/training-plan/restore` en `server.js`; `draftStorage()` en `onboarding-flow.js` | `training-plan.test.js`, `server.test.js`, `onboarding-flow.test.js` |

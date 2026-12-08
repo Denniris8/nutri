@@ -39,6 +39,7 @@ services:
       OPENCODE_BASE_URL: http://opencode:4096
       OPENCODE_SERVER_PASSWORD: ${OPENCODE_SERVER_PASSWORD:?Define OPENCODE_SERVER_PASSWORD en .env}
       OPENCODE_AUTO_START: "false"
+      OCRIA_BASE_URL: http://ocria:8000
     volumes:
       - .:/app:ro
       - ../garmin-connect-mcp:/app/garmin-connect-mcp:ro
@@ -100,6 +101,23 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  ocria:
+    build: ./docker/ocria
+    image: nutri-ocria:1
+    container_name: nutri-OCRia-1
+    restart: unless-stopped
+    pids_limit: 64
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks: [default]
 
 volumes:
   opencode_config:

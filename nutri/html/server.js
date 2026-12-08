@@ -168,6 +168,18 @@ async function bodyJson(request, maxBytes = bodyLimit) {
   }
 }
 
+async function bodyBuffer(request, maxBytes) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > maxBytes) throw Object.assign(new Error(), { status: 413 });
+    chunks.push(chunk);
+  }
+  if (!size) throw Object.assign(new Error(), { status: 400 });
+  return Buffer.concat(chunks, size);
+}
+
 function sameOrigin(request) {
   try {
     const origin = new URL(request.headers.origin);
@@ -219,7 +231,7 @@ function clientIp(request) {
   return typeof realIp === 'string' && net.isIP(realIp) ? realIp : request.socket.remoteAddress || 'unknown';
 }
 
-function createServer({ dbQuery = mysql, jwtSecret = process.env.DASHBOARD_JWT_SECRET, now = () => Math.floor(Date.now() / 1000), openCodeRequest = defaultOpenCodeRequest, sendVerificationEmail = defaultSendVerificationEmail, sendPasswordRecoveryEmail = defaultSendPasswordRecoveryEmail, testAccountPhone = process.env.DASHBOARD_TEST_ACCOUNT_PHONE || '+520000000000', allowTestAccountSeeding = process.env.ALLOW_TEST_ACCOUNT_SEEDING === 'true' && process.env.NODE_ENV !== 'production' } = {}) {
+function createServer({ dbQuery = mysql, jwtSecret = process.env.DASHBOARD_JWT_SECRET, now = () => Math.floor(Date.now() / 1000), openCodeRequest = defaultOpenCodeRequest, sendVerificationEmail = defaultSendVerificationEmail, sendPasswordRecoveryEmail = defaultSendPasswordRecoveryEmail, fetchImpl = fetch, ocriaBaseUrl = process.env.OCRIA_BASE_URL || 'http://ocria:8000', testAccountPhone = process.env.DASHBOARD_TEST_ACCOUNT_PHONE || '+520000000000', allowTestAccountSeeding = process.env.ALLOW_TEST_ACCOUNT_SEEDING === 'true' && process.env.NODE_ENV !== 'production' } = {}) {
   const attempts = new Map();
 
   async function authenticated(request) {
@@ -274,7 +286,7 @@ SELECT attempts,GREATEST(1,TIMESTAMPDIFF(SECOND,UTC_TIMESTAMP(3),DATE_ADD(window
     const key = `${type}:${clientIp(request)}`;
     const time = Date.now();
     const maxAttempts = type === 'chef-chat' ? 20 : loginLimit;
-    const messageType = ['food-entry', 'training-analysis', 'training-plan', 'chef-chat'].includes(type);
+    const messageType = ['food-entry', 'food-ocr', 'training-analysis', 'training-plan', 'chef-chat'].includes(type);
     const windowMs = type === 'chef-chat' ? 2 * 60 * 1000 : messageType ? foodEntryWindow : limitWindow;
     for (const [entry, state] of attempts) if (state.until <= time) attempts.delete(entry);
     const state = attempts.get(key) || { count: 0, until: time + windowMs };
@@ -783,6 +795,50 @@ COMMIT;`);
       if (!claims) { authError(response, 401, 'La sesión expiró. Inicia sesión de nuevo.'); return; }
       try { json(response, 200, { draft: await readPendingFoodDraft({ userId: claims.sub, dbQuery }) }); }
       catch { authError(response, 503, 'No se pudo recuperar el borrador de comida.'); }
+      return;
+    }
+
+    if (pathname === '/api/food-ocr') {
+      if (request.method !== 'POST') { response.writeHead(405, { Allow: 'POST' }).end(); return; }
+      if (!sameOrigin(request)) { authError(response, 403, 'Solicitud no permitida.'); return; }
+      if (!allowAttempt(request, response, 'food-ocr')) return;
+      let claims;
+      try { claims = await authenticated(request); }
+      catch { authError(response, 503, 'No se pudo validar la sesión.'); return; }
+      if (!claims) { authError(response, 401, 'La sesión expiró. Inicia sesión de nuevo.'); return; }
+      const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+      if (!['image/jpeg', 'image/png', 'image/webp', 'image/tiff'].includes(contentType)) {
+        authError(response, 415, 'Elige una imagen JPEG, PNG, WebP o TIFF.'); return;
+      }
+      let image;
+      try { image = await bodyBuffer(request, 10 * 1024 * 1024); }
+      catch (error) {
+        authError(response, error.status || 400, error.status === 413 ? 'La foto supera el límite de 10 MB.' : 'La foto está vacía o incompleta.');
+        return;
+      }
+      const signatureMatches = contentType === 'image/jpeg' ? image[0] === 0xff && image[1] === 0xd8 && image[2] === 0xff
+        : contentType === 'image/png' ? image.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+          : contentType === 'image/webp' ? image.subarray(0, 4).toString() === 'RIFF' && image.subarray(8, 12).toString() === 'WEBP'
+            : image.subarray(0, 4).equals(Buffer.from([0x49, 0x49, 0x2a, 0])) || image.subarray(0, 4).equals(Buffer.from([0x4d, 0x4d, 0, 0x2a]));
+      if (!signatureMatches) { authError(response, 415, 'El formato de la foto no coincide con su contenido.'); return; }
+      const traceId = randomUUID();
+      try {
+        const upstream = await fetchImpl(`${ocriaBaseUrl}/ocr`, {
+          method: 'POST',
+          headers: { 'Content-Type': contentType },
+          body: image,
+          signal: AbortSignal.timeout(120000),
+        });
+        if (!upstream.ok) throw Object.assign(new Error('ocr_upstream_failed'), { upstreamHttpStatus: upstream.status });
+        const result = await upstream.json();
+        if (typeof result?.text !== 'string' || result.text.length > 20000) throw new Error('invalid_ocr_response');
+        json(response, 200, { text: result.text });
+      } catch (error) {
+        try {
+          await recordApplicationError({ dbQuery, textSql, userId: claims.sub, traceId, area: 'food-ocr', event: 'ocr_failed', stage: 'recognition', action: 'POST /api/food-ocr', method: 'POST', route: '/api/food-ocr', httpStatus: 502, upstreamHttpStatus: error.upstreamHttpStatus, error, description: 'No se pudo leer la foto de la etiqueta.' });
+        } catch { console.error(JSON.stringify({ area: 'food-ocr', event: 'error_log_failed', trace_id: traceId })); }
+        authError(response, 502, 'No se pudo leer la foto. Inténtalo de nuevo.');
+      }
       return;
     }
 
