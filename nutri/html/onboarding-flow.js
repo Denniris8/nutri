@@ -12,7 +12,6 @@ const loginForm = document.querySelector('#loginForm');
 const registerForm = document.querySelector('#registerForm');
 const errorMessage = document.querySelector('#errorMessage');
 const modeButtons = document.querySelectorAll('[data-mode]');
-const demoPassword = 'Demo-Prueba-2026!';
 const appNoticeDialog = document.querySelector('#appNoticeDialog');
 let appNoticeTimer;
 const recordDeleteConfirmDialog = document.querySelector('#recordDeleteConfirmDialog');
@@ -855,16 +854,6 @@ function setMode(mode) {
   document.querySelector('#recoveryRequestForm').hidden = true;
   document.querySelector('#resetPasswordForm').hidden = true;
   document.querySelector('.mode-buttons').hidden = false;
-  if (registering && registerForm.dataset.demoPrefilled !== 'true') {
-    document.querySelector('#registerName').value = 'Usuario de prueba';
-    document.querySelector('#registerCountryCode').value = 'MX';
-    document.querySelector('#registerCelular').value = '0000000000';
-    document.querySelector('#registerPassword').value = demoPassword;
-    document.querySelector('#confirmPassword').value = demoPassword;
-    document.querySelector('#registerAge').value = '30';
-    document.querySelector('#registerSex').value = 'masculino';
-    registerForm.dataset.demoPrefilled = 'true';
-  }
   modeButtons.forEach((button) => {
     button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
   });
@@ -2145,14 +2134,17 @@ function foodMacroLines(text) {
   for (let index = 0; index < lines.length; index += 1) {
     if (lines[index].includes('|')) {
       const cells = lines[index].split('|').map(cell => cell.trim());
-      for (let cell = 0; cell < cells.length - 1; cell += 1) {
-        if (nutrient.test(cells[cell]) && !excluded.test(cells[cell])) result.push(`${cells[cell]} ${cells[cell + 1]}`);
+      for (let cell = 0; cell < cells.length; cell += 1) {
+        const label = cells[cell];
+        if (!nutrient.test(label) || excluded.test(label)) continue;
+        if (/\d/.test(label)) result.push(label);
+        else if (/^\d/.test(cells[cell + 1] || '')) result.push(`${label} ${cells[++cell]}`);
       }
       continue;
     }
     if (!nutrient.test(lines[index]) || excluded.test(lines[index])) continue;
     result.push(lines[index]);
-    if (!/\d/.test(lines[index]) && /\d/.test(lines[index + 1] || '')) result.push(lines[++index]);
+    if (!/\d/.test(lines[index]) && /^\d/.test(lines[index + 1] || '')) result.push(lines[++index]);
   }
   return [...new Set(result)].join('\n');
 }
@@ -2173,9 +2165,16 @@ document.querySelector('#takeFoodPhotoButton')?.addEventListener('click', async 
   const button = document.querySelector('#takeFoodPhotoButton');
   button.disabled = true;
   const dialog = document.querySelector('#foodCameraDialog');
+  const draftId = foodRequestId;
   try {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('Este navegador no permite acceder a la cámara.');
     foodCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    if (draftId !== foodRequestId || !foodDialog.open || !foodSessionReady || foodPending) {
+      foodCameraStream.getTracks().forEach(track => track.stop());
+      foodCameraStream = null;
+      button.disabled = false;
+      return;
+    }
     document.querySelector('#foodCameraVideo').srcObject = foodCameraStream;
     document.querySelector('#captureFoodPhoto').disabled = false;
     document.querySelector('#foodCameraFeedback').textContent = 'Encuadra la etiqueta y toma la foto.';
@@ -2206,8 +2205,10 @@ document.querySelector('#captureFoodPhoto')?.addEventListener('click', () => {
   const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
   canvas.width = Math.round(video.videoWidth * scale);
   canvas.height = Math.round(video.videoHeight * scale);
-  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+  const draftId = foodRequestId;
   canvas.toBlob(async (photo) => {
+    if (draftId !== foodRequestId || !document.querySelector('#foodCameraDialog').open) return;
     closeFoodCamera();
     if (photo) await readFoodPhoto(new File([photo], 'etiqueta.jpg', { type: 'image/jpeg' }));
     else notifyApp('No se pudo capturar la foto.', 'error');
@@ -2229,6 +2230,7 @@ async function readFoodPhoto(photo) {
   const feedback = document.querySelector('#foodEntryFeedback');
   const description = document.querySelector('#foodDescription');
   foodPhotoPending = true;
+  const draftId = foodRequestId;
   button.disabled = true;
   saveButton.disabled = true;
   feedback.textContent = 'Leyendo la etiqueta…';
@@ -2240,6 +2242,7 @@ async function readFoodPhoto(photo) {
       body: photo,
     });
     const result = await response.json().catch(() => ({}));
+    if (draftId !== foodRequestId) return;
     if (!response.ok) throw new Error(result.error || 'No se pudo leer la foto.');
     const recognizedText = typeof result.text === 'string' ? foodMacroLines(result.text) : '';
     if (!recognizedText) throw new Error('No se reconocieron claramente calorías, proteínas, carbohidratos o grasas en la etiqueta.');
@@ -2250,6 +2253,7 @@ async function readFoodPhoto(photo) {
     description.focus();
     notifyApp('Foto leída. Revisa los macros reconocidos y envíalos al chat.', 'success');
   } catch (error) {
+    if (draftId !== foodRequestId) return;
     feedback.textContent = error.message || 'No se pudo leer la foto.';
     notifyApp(feedback.textContent, 'error');
   } finally {
@@ -2451,7 +2455,7 @@ async function openFoodComposer(trigger, correction = null) {
   foodTrigger = trigger;
   const keepComposer = foodSessionReady && (foodOpenCodeSessionActive || foodPreviewEdits.length || foodTargetEntryId ||
     document.querySelector('#foodDescription').value.trim() || document.querySelector('#foodChatMessages')?.querySelector('[data-role="user"]'));
-  if (keepComposer || foodPending || foodSessionPreparing) {
+  if (keepComposer || foodPending || foodPhotoPending || foodSessionPreparing) {
     if (!foodDialog.open) foodDialog.showModal();
     if (correction) notifyApp('Continúa o descarta el borrador abierto antes de corregir otra comida.', 'info');
     return;
@@ -2781,7 +2785,7 @@ document.querySelector('#rejectTermsButton')?.addEventListener('click', () => de
 
 const deleteDialog = document.querySelector('#deleteAccountDialog');
 document.querySelector('#deleteAccountButton')?.addEventListener('click', () => {
-  document.querySelector('#deleteAccountPassword').value = demoPassword;
+  document.querySelector('#deleteAccountPassword').value = '';
   deleteDialog?.showModal();
 });
 document.querySelector('#cancelDeleteAccount')?.addEventListener('click', () => deleteDialog?.close());
@@ -2864,7 +2868,7 @@ async function loadBiometricTrends(days, end) {
       const date = String(record.measuredAt || '').slice(0, 10);
       return date >= start && date <= end;
     }).sort((a, b) => String(b.measuredAt).localeCompare(String(a.measuredAt)));
-    const recent = periodRecords.slice(0, 5).reverse();
+    const weights = periodRecords.filter(record => record.source !== 'mifflin' && record.weightKg != null);
     const fields = [
       ['Peso', 'weightKg', 'kg'], ['IMC', 'bmi', 'kg/m²'], ['Grasa corporal', 'bodyFatPct', '%'],
       ['Músculo esquelético', 'musclePct', '%'], ['Metabolismo basal', 'restingMetabolismKcal', 'kcal/día'],
@@ -2873,9 +2877,10 @@ async function loadBiometricTrends(days, end) {
     const format = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
     container.replaceChildren();
     for (const [label, key, unit] of fields) {
-      const sourceRecords = key === 'weightKg' ? periodRecords.slice().reverse() : recent;
+      const sourceRecords = (key === 'weightKg' ? weights.slice() : periodRecords.filter(record => record[key] != null).slice(0, 5)).reverse();
       const points = sourceRecords.map((record, index) => ({
-        index, date: String(record.measuredAt || '').slice(0, 10), value: record[key] == null || record[key] === '' ? null : Number(record[key]), source: record.source,
+        index, date: String(record.measuredAt || '').slice(0, 10), value: record[key] === '' ? null : Number(record[key]),
+        source: record.source === 'mifflin' ? 'estimación Mifflin' : record.source === 'bia' ? 'BIA' : 'manual',
       })).filter((point) => Number.isFinite(point.value) && point.date);
       if (!points.length) continue;
       const card = document.createElement('article');
@@ -2925,7 +2930,7 @@ async function loadBiometricTrends(days, end) {
         circle.setAttribute('cx', x(point.index));
         circle.setAttribute('cy', y(point.value));
         circle.setAttribute('r', '4');
-        circle.setAttribute('aria-label', `${point.date}: ${format.format(point.value)} ${unit}, ${point.source === 'bia' ? 'BIA' : 'manual'}`);
+        circle.setAttribute('aria-label', `${point.date}: ${format.format(point.value)} ${unit}, ${point.source}`);
         chart.append(circle);
         const date = document.createElementNS(chart.namespaceURI, 'text');
         date.setAttribute('x', x(point.index));
@@ -2936,12 +2941,12 @@ async function loadBiometricTrends(days, end) {
       }
       const details = document.createElement('p');
       details.className = 'biometric-trend-values';
-      details.textContent = `${points.map((point) => `${point.date}: ${format.format(point.value)} ${unit} (${point.source === 'bia' ? 'BIA' : 'manual'})`).join(' · ')}${key === 'weightKg' && points.length >= 3 ? ' · Línea adicional: promedio móvil de 3 mediciones.' : ''}`;
+      details.textContent = `${points.map((point) => `${point.date}: ${format.format(point.value)} ${unit} (${point.source})`).join(' · ')}${key === 'weightKg' && points.length >= 3 ? ' · Línea adicional: promedio móvil de 3 mediciones.' : ''}`;
       card.append(title, chart, details);
       container.append(card);
     }
     if (!container.childElementCount) container.textContent = 'Aún no hay mediciones biométricas disponibles.';
-    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando hasta 5 registros para cada métrica y todas las mediciones de peso (${periodRecords.filter((record) => record.weightKg != null).length}) del ${start} al ${end}; el promedio móvil usa 3 lecturas observadas y no interpola faltantes. El espaciado representa el orden de registros; cada lectura indica su fuente.`;
+    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando hasta 5 registros para cada métrica y todas las mediciones de peso (${weights.length}) del ${start} al ${end}; el promedio móvil usa 3 lecturas observadas y no interpola faltantes. El espaciado representa el orden de registros; cada lectura indica su fuente.`;
   } catch {
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
     container.textContent = 'No se pudieron cargar los registros biométricos.';

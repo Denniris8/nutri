@@ -19,6 +19,7 @@ export const WEEKLY_INTENSITY_MINUTES_ENDPOINT = '/usersummary-service/stats/im/
 
 export const BODY_COMPOSITION_ENDPOINT = '/weight-service/weight/dateRange';
 export const WEIGHT_DAY_VIEW_ENDPOINT = '/weight-service/weight/dayview';
+export const LATEST_WEIGHT_ENDPOINT = '/weight-service/weight/latest';
 export const WEIGH_INS_RANGE_ENDPOINT = '/weight-service/weight/range';
 export const BLOOD_PRESSURE_ENDPOINT = '/bloodpressure-service/bloodpressure/range';
 

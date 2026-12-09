@@ -7,7 +7,7 @@ describe('GarminClient daily health snapshot concurrency', () => {
     const methods = [
       'getDailySummary', 'getHeartRate', 'getStress', 'getBodyBattery', 'getSleepData',
       'getHRV', 'getRespiration', 'getSpO2', 'getStepsChart', 'getFloors', 'getIntensityMinutes',
-    ];
+    ] as const;
     let active = 0;
     let peak = 0;
     for (const method of methods) {

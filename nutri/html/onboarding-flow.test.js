@@ -102,7 +102,10 @@ function loadFlow(search = '', fetchOverride, options = {}) {
   };
   const window = { fetch, addEventListener() {}, location: { href: `http://localhost/dashboard_nutricional.html${search}`, search, pathname: '/dashboard_nutricional.html', assign: (url) => destinations.push(url) } };
   const historyEntries = [];
-  window.history = { pushState(_state, _title, url) { historyEntries.push(String(url)); window.location.href = String(url); } };
+  window.history = {
+    pushState(_state, _title, url) { historyEntries.push(String(url)); window.location.href = String(url); },
+    replaceState(_state, _title, url) { window.location = new URL(url, window.location.href); },
+  };
   const source = readFileSync(require.resolve('./onboarding-flow.js'), 'utf8');
   const testIntl = options.intl || { DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: 'America/Mexico_City' }) }) };
   const storage = options.storage || new Map();
@@ -143,13 +146,15 @@ test('registration sends account details and navigates into the authenticated ap
   assert.equal(elements['#loginForm'].hidden, true);
   assert.equal(elements['#registerForm'].hidden, false);
   assert.equal(modeButtons[1].attributes['aria-pressed'], 'true');
-  assert.equal(elements['#registerName'].value, 'Usuario de prueba');
-  assert.equal(elements['#registerCountryCode'].value, 'MX');
-  assert.equal(elements['#registerCelular'].value, '0000000000');
+  for (const id of ['registerName', 'registerCelular', 'registerAge', 'registerSex', 'registerPassword', 'confirmPassword']) {
+    assert.equal(elements[`#${id}`].value, '');
+  }
+  elements['#registerName'].value = 'Ana';
+  elements['#registerCountryCode'].value = 'MX';
   elements['#registerEmail'].value = 'user@example.com';
-  assert.equal(elements['#registerAge'].value, '30');
+  elements['#registerAge'].value = '31';
   assert.equal(elements['#registerHeight'].value, '');
-  assert.equal(elements['#registerSex'].value, 'masculino');
+  elements['#registerSex'].value = 'femenino';
 
   elements['#registerPassword'].value = 'correct-horse-123';
   elements['#confirmPassword'].value = 'correct-horse-123';
@@ -328,7 +333,7 @@ test('dashboard has responsive calendar and More exposes editable forms and acco
   for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics', 'progressAdherence', 'progressTrainingConsistency']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /id="progressBiometricsCharts"/);
   assert.match(html, /id="progressRangeCaption"/);
-  assert.match(js, /la línea conecta lecturas observadas/i);
+  assert.match(js, /3 lecturas observadas y no interpola faltantes/i);
   assert.doesNotMatch(html, /id="trendCharts"/);
   assert.match(css, /\.biometric-trend-grid/);
   assert.match(html, /no se guardan cargas\/volumen de fuerza/i);
@@ -364,6 +369,18 @@ test('Register food opens a More-style description form with weighing guidance a
   assert.doesNotMatch(html, /foodClarificationForm|foodClarificationQuestion|Enviar aclaración/);
 });
 
+test('camera resizes the entire image to fit the OCR canvas', () => {
+  const { elements, evaluate } = loadFlow('', undefined, { ids: ['captureFoodPhoto', 'foodCameraVideo'] });
+  Object.assign(elements['#foodCameraVideo'], { videoWidth: 3840, videoHeight: 2160 });
+  evaluate(`let drawnSize;
+    document.createElement = () => ({
+      getContext: () => ({ drawImage: (video, x, y, width, height) => { drawnSize = [width, height]; } }),
+      toBlob() {}
+    });`);
+  elements['#captureFoodPhoto'].dispatch('click');
+  assert.deepEqual([...evaluate('drawnSize')], [1920, 1080]);
+});
+
 test('photo OCR text enters the food composer without auto-submitting it', async () => {
   let foodPosts = 0;
   const { elements, evaluate } = loadFlow('', async (url) => {
@@ -374,9 +391,7 @@ test('photo OCR text enters the food composer without auto-submitting it', async
   await elements['#registerFoodButton'].dispatch('click');
   await evaluate("readFoodPhoto({ size: 120, type: 'image/jpeg' })");
   assert.doesNotMatch(elements['#foodDescription'].value, /Valores de etiqueta leídos por OCR/);
-  assert.match(elements['#foodDescription'].value, /Proteína 5 g/);
-  assert.match(elements['#foodDescription'].value, /Calories 100 kcal/);
-  assert.doesNotMatch(elements['#foodDescription'].value, /Sodio/);
+  assert.equal(elements['#foodDescription'].value, 'Calories 100 kcal\nProtein 5 g\nCarbohydrates 10 g\nTotal fat 2 g');
   assert.equal(foodPosts, 0);
 });
 
@@ -387,6 +402,22 @@ test('opening Registrar comida restores the draft without preparing an unused Op
   assert.equal(elements['#foodDescription'].disabled, false);
   assert.equal(elements['#saveFoodButton'].disabled, false);
   assert.equal(elements['#registerFoodDialog'].open, true);
+});
+
+test('una lectura OCR pendiente conserva el borrador al intentar corregir otra comida', async () => {
+  let finish;
+  const { elements, evaluate } = loadFlow('', async url => url === '/api/food-ocr'
+    ? new Promise(resolve => { finish = resolve; })
+    : { ok: true, json: async () => ({}) });
+  await elements['#registerFoodButton'].dispatch('click');
+  const reading = evaluate("readFoodPhoto({size: 120, type: 'image/jpeg'})");
+  elements['#foodChatMessages'].querySelector = () => null;
+  evaluate("closeFoodDialog()");
+  await evaluate("openFoodComposer(null, {id: '9', fecha: '2026-11-14', items: []})");
+  assert.equal(evaluate('foodTargetEntryId'), null);
+  finish({ ok: true, json: async () => ({ text: 'Proteína 5 g' }) });
+  await reading;
+  assert.equal(elements['#foodDescription'].value, 'Proteína 5 g');
 });
 
 test('food modal can reopen during analysis without resubmitting the request', async () => {
@@ -618,6 +649,25 @@ test('biometric trends share requests, cache briefly, invalidate on writes and i
   assert.equal(flow.elements['#progressBiometricsCaption'].textContent, caption);
   assert.match(caption, /2026-11-17/);
   assert.equal(panel.attributes['aria-busy'], 'false');
+});
+
+test('tendencias conserva cada métrica y distingue el peso observado de la TMB estimada', async () => {
+  const records = [
+    { measuredAt: '2026-11-10', source: 'bia', weightKg: 70, bodyFatPct: 22 },
+    ...[11, 12, 13, 14, 15].map(day => ({ measuredAt: `2026-11-${day}`, source: 'manual', weightKg: 71 })),
+    { measuredAt: '2026-11-16', source: 'mifflin', weightKg: 71, restingMetabolismKcal: 1500 },
+  ];
+  const flow = loadFlow('', async () => ({ ok: true, json: async () => ({ records }) }), { intl: Intl });
+  const charts = new Element();
+  flow.elements['#progressBiometricsCharts'] = charts;
+  flow.elements['#progressBiometricsCaption'] = new Element();
+  flow.evaluate('document.createElementNS = document.createElement');
+  await flow.evaluate("loadBiometricTrends(7, '2026-11-16')");
+  const details = Object.fromEntries(charts.children.map(card => [card.children[0].textContent, card.children[2].textContent]));
+  assert.match(flow.elements['#progressBiometricsCaption'].textContent, /peso \(6\)/);
+  assert.doesNotMatch(details.Peso, /2026-11-16/);
+  assert.match(details['Grasa corporal'], /2026-11-10: 22 % \(BIA\)/);
+  assert.match(details['Metabolismo basal'], /estimación Mifflin/);
 });
 
 test('training retry keeps its payload and backup on conflict without polling analysis', async () => {
@@ -986,7 +1036,7 @@ test('More account and edit forms expose a working X close control', async () =>
   const { elements, requests } = loadFlow();
   elements['#deleteAccountButton'].dispatch('click');
   assert.equal(elements['#deleteAccountDialog'].open, true);
-  assert.equal(elements['#deleteAccountPassword'].value, 'Demo-Prueba-2026!');
+  assert.equal(elements['#deleteAccountPassword'].value, '');
   elements['#closeDeleteAccount'].dispatch('click');
   assert.equal(elements['#deleteAccountDialog'].open, false);
 

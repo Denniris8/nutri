@@ -16,14 +16,20 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin || !appShell.has(url.pathname)) return;
   event.respondWith((async () => {
-    const cache = await caches.open(cacheName);
     const key = new Request(`${url.origin}${url.pathname}${url.search}`);
+    let response;
     try {
-      const response = await fetch(request);
-      if (response.ok && !response.redirected) await cache.put(key, response.clone());
-      return response;
+      response = await fetch(request);
     } catch {
-      return await cache.match(key) || (request.mode === 'navigate' ? await cache.match(loginShell) : Response.error());
+      const cache = await caches.open(cacheName).catch(() => null);
+      return await cache?.match(key) || (request.mode === 'navigate' && await cache?.match(loginShell)) || Response.error();
     }
+    if (response.ok && !response.redirected) {
+      try {
+        const cache = await caches.open(cacheName);
+        await cache.put(key, response.clone());
+      } catch { /* La respuesta de red sigue disponible aunque no haya espacio. */ }
+    }
+    return response;
   })());
 });

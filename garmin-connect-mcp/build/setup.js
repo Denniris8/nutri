@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {
   GarminAuth
-} from "./chunk-MUWXEBHR.js";
+} from "./chunk-M25JR4UK.js";
 
 // src/setup.ts
 import readline from "readline";

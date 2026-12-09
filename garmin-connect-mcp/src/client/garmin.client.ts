@@ -20,6 +20,7 @@ import {
   WEEKLY_INTENSITY_MINUTES_ENDPOINT,
   BODY_COMPOSITION_ENDPOINT,
   WEIGHT_DAY_VIEW_ENDPOINT,
+  LATEST_WEIGHT_ENDPOINT,
   WEIGH_INS_RANGE_ENDPOINT,
   BLOOD_PRESSURE_ENDPOINT,
   VO2_MAX_ENDPOINT,
@@ -386,6 +387,10 @@ export class GarminClient {
 
   async getBodyComposition(startDate: string, endDate: string): Promise<unknown> {
     return this.request(`${BODY_COMPOSITION_ENDPOINT}?startDate=${startDate}&endDate=${endDate}`);
+  }
+
+  async getLatestWeight(): Promise<unknown> {
+    return this.request(`${LATEST_WEIGHT_ENDPOINT}?date=${todayString()}&ignorePriority=true`);
   }
 
   async getDailyWeighIns(date?: string): Promise<unknown> {

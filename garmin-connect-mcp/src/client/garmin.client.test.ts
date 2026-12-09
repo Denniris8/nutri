@@ -180,7 +180,7 @@ describe.skipIf(!email || !password)('GarminClient (live API)', () => {
     }, 30000);
 
     it('get_steps', async () => {
-      const data = await client.getSteps(yesterday());
+      const data = await client.getDailySummary(yesterday());
       expect(data).toBeDefined();
     }, 30000);
 

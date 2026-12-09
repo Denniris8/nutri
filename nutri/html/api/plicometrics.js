@@ -19,7 +19,7 @@ function validatePlicometricInput(input) {
   for (const [key, column, label] of fields) {
     const raw = input[key];
     if (raw == null || raw === '') { record[column] = null; continue; }
-    const value = Number(raw);
+    const value = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '') ? Number(raw) : NaN;
     if (!Number.isFinite(value) || value < 0 || value > 120) {
       throw Object.assign(new Error(`${label} debe estar entre 0 y 120 mm.`), { status: 400 });
     }

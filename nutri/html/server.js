@@ -963,6 +963,7 @@ SELECT JSON_OBJECT('days',${days},'current',JSON_OBJECT(
 WITH body_records AS (
   SELECT id,medido_en,peso_kg,medido_en>=CONCAT(${currentStart},' 00:00:00') AS current_period
   FROM registros_biometricos WHERE usuario_id=${claims.sub}
+    AND fuente IN ('manual','bia') AND peso_kg IS NOT NULL
     AND medido_en>=CONCAT(${previousStart},' 00:00:00') AND medido_en<DATE_ADD(${textSql(end)},INTERVAL 1 DAY)
 ), ranked_body AS (
   SELECT *,ROW_NUMBER() OVER (PARTITION BY current_period ORDER BY medido_en,id) AS first_reading,

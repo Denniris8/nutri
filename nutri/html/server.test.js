@@ -177,6 +177,7 @@ test('progress nutrition endpoint returns account-scoped nutrition, body, activi
   assert.ok(summarySql.includes("'manualMinutes',SUM(CASE WHEN t.origen='manual' THEN t.duracion_minutos END)"), 'Sin sesiones debe conservar NULL, no cero');
   const bodySql = summarySql.slice(summarySql.indexOf('WITH body_records AS'), summarySql.indexOf('FROM ranked_body;'));
   assert.equal((bodySql.match(/FROM registros_biometricos/g) || []).length, 1);
+  assert.match(bodySql, /fuente IN \('manual','bia'\) AND peso_kg IS NOT NULL/);
   assert.match(bodySql, /PARTITION BY current_period ORDER BY medido_en,id/);
   assert.match(bodySql, /PARTITION BY current_period ORDER BY medido_en DESC,id DESC/);
   assert.match(bodySql, /first_reading=1 THEN peso_kg END/);
@@ -290,7 +291,8 @@ test('proxy allows model retries and negotiates compression instead of forcing i
   assert.match(config, /gzip on;/);
   assert.match(config, /gzip_vary on;/);
   assert.match(config, /gzip_min_length 1024;/);
-  assert.match(config, /gzip_types[^;]*text\/css[^;]*application\/javascript[^;]*application\/json/);
+  const gzipTypes = config.match(/gzip_types\s+([^;]+);/)[1].split(/\s+/);
+  for (const type of ['text/css', 'application/javascript', 'application/json']) assert.ok(gzipTypes.includes(type));
   assert.ok(!config.includes('proxy_set_header Accept-Encoding'), 'No sobrescribir negociación del cliente');
 });
 
@@ -377,6 +379,9 @@ test('plicometer API validates and saves records for the authenticated account',
 
     const empty = await post(base + '/api/plicometrics', { fecha: '2026-10-13' }, headers);
     assert.equal(empty.status, 400);
+    for (const tricepsMm of [false, [], '   ']) {
+      assert.equal((await post(base + '/api/plicometrics', { fecha: '2026-10-13', tricepsMm }, headers)).status, 400);
+    }
     const invalid = await post(base + '/api/plicometrics', {
       fecha: '2026-10-13', tricepsMm: '120.1',
     }, headers);
@@ -1133,6 +1138,7 @@ test('biometric validation requires weight and keeps optional BIA fields source-
   assert.equal(manual.bodyAge, null);
   assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', bmi: '22' }));
   assert.throws(() => validateBiometric({ source: 'bia', weightKg: '10' }));
+  assert.throws(() => validateBiometric({ source: 'manual', weightKg: [70] }));
   assert.equal(validateBiometric({ source: 'bia', weightKg: '70', bodyAge: '30' }).bodyAge, '30');
 });
 

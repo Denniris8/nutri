@@ -2,6 +2,7 @@ const { insertMifflinTmbSql, mifflinTmbStatus, mifflinTmbStatusSql } = require('
 
 function metric(value, min, max, decimals = 1) {
   if (value == null || value === '') return null;
+  if (typeof value !== 'number' && typeof value !== 'string') throw new Error('invalid_metric');
   const text = String(value);
   const pattern = decimals ? new RegExp(`^\\d+(?:\\.\\d{1,${decimals}})?$`) : /^\d+$/;
   if (!pattern.test(text)) throw new Error('invalid_metric');

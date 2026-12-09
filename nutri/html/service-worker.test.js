@@ -12,7 +12,10 @@ test('offline asset cache never substitutes a different content version', async 
     self: { location: { origin }, addEventListener: (name, handler) => { listeners[name] = handler; } },
     URL, Request, Response,
     caches: { open: async () => ({
-      put: async (key, value) => stored.set(key.url, value),
+      put: async (key, value) => {
+        if (key.url.endsWith('quota')) throw new Error('quota');
+        stored.set(key.url, value);
+      },
       match: async (key) => stored.get(key.url),
     }) },
     fetch: async (request) => {
@@ -29,6 +32,7 @@ test('offline asset cache never substitutes a different content version', async 
   };
   await get('first');
   await get('second');
+  assert.equal(await (await get('quota')).text(), 'quota');
   online = false;
   assert.equal(await (await get('first')).text(), 'first');
   assert.equal(await (await get('second')).text(), 'second');

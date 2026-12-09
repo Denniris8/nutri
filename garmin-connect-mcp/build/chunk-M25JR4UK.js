@@ -390,6 +390,7 @@ var WEEKLY_STRESS_ENDPOINT = "/usersummary-service/stats/stress/weekly";
 var WEEKLY_INTENSITY_MINUTES_ENDPOINT = "/usersummary-service/stats/im/weekly";
 var BODY_COMPOSITION_ENDPOINT = "/weight-service/weight/dateRange";
 var WEIGHT_DAY_VIEW_ENDPOINT = "/weight-service/weight/dayview";
+var LATEST_WEIGHT_ENDPOINT = "/weight-service/weight/latest";
 var WEIGH_INS_RANGE_ENDPOINT = "/weight-service/weight/range";
 var BLOOD_PRESSURE_ENDPOINT = "/bloodpressure-service/bloodpressure/range";
 var VO2_MAX_ENDPOINT = "/metrics-service/metrics/maxmet/daily";
@@ -692,6 +693,9 @@ var GarminClient = class {
   }
   async getBodyComposition(startDate, endDate) {
     return this.request(`${BODY_COMPOSITION_ENDPOINT}?startDate=${startDate}&endDate=${endDate}`);
+  }
+  async getLatestWeight() {
+    return this.request(`${LATEST_WEIGHT_ENDPOINT}?date=${todayString()}&ignorePriority=true`);
   }
   async getDailyWeighIns(date) {
     const resolvedDate = date ?? todayString();

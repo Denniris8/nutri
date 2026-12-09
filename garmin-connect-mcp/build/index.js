@@ -2,7 +2,7 @@
 import {
   DEFAULT_ACTIVITIES_LIMIT,
   GarminClient
-} from "./chunk-MUWXEBHR.js";
+} from "./chunk-M25JR4UK.js";
 
 // src/index.ts
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -645,7 +645,7 @@ function registerBodyTools(server2, client2) {
       description: "Get the most recent weight entry"
     },
     async () => {
-      const data = await client2.getDailyWeighIns();
+      const data = await client2.getLatestWeight();
       return {
         content: [{ type: "text", text: JSON.stringify(data, null, 2) }]
       };
