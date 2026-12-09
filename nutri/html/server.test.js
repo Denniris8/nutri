@@ -154,7 +154,7 @@ test('readiness checks MySQL without exposing failures and liveness remains inde
 
 test('progress nutrition endpoint returns account-scoped nutrition, body, activity and coverage', async () => {
   const queries = [];
-  const nutrition = { days: 7, current: { loggedDays: 1, completeDays: 1, incompleteDays: 0, kcal: 1800, protein: 100, carbs: 200, fat: 60 }, previous: { loggedDays: 0, completeDays: 0, incompleteDays: 0, kcal: null, protein: null, carbs: null, fat: null }, quality: { currentPending: 0, previousPending: 0, macroSources: { items: 1, usda: 1, openfoodfacts: 0, declared: 0, web: 0, websearch: 0, opencode: 0, estimated: 0 } }, goals: null };
+  const nutrition = { days: 7, current: { loggedDays: 1, completeDays: 1, incompleteDays: 0, kcal: 1800, protein: 100, carbs: 200, fat: 60, weeklyProtein: { evaluated: 1, met: 0 }, weeklyDays: [] }, previous: { loggedDays: 0, completeDays: 0, incompleteDays: 0, kcal: null, protein: null, carbs: null, fat: null }, quality: { currentPending: 0, previousPending: 0, macroSources: { items: 1, usda: 1, openfoodfacts: 0, declared: 0, web: 0, websearch: 0, opencode: 0, estimated: 0 } }, goals: null, goalChanges: [] };
   const body = { current: { measurements: 2, firstKg: 80, lastKg: 79 }, previous: { measurements: 0, firstKg: null, lastKg: null } };
   const activity = { current: { stepDays: 1, avgSteps: 8000, trainingSessions: 1, manualSessions: 1, deviceSessions: 0, manualMinutes: 45, deviceMinutes: null, manualKcal: 300, deviceKcal: null }, previous: { stepDays: 0, avgSteps: null, trainingSessions: 0, manualSessions: 0, deviceSessions: 0, manualMinutes: null, deviceMinutes: null, manualKcal: null, deviceKcal: null } };
   await withServer(async (sql) => {
@@ -172,6 +172,13 @@ test('progress nutrition endpoint returns account-scoped nutrition, body, activi
   assert.equal(queries.filter((sql) => !sql.includes('SELECT s.usuario_id') && sql.includes('usuario_id=27')).length, 2);
   assert.match(queries.find((sql) => sql.includes('WITH daily AS')), /estado='completado'.{0,120}fecha_consumo/);
   const summarySql = queries.find((sql) => sql.includes('WITH daily AS'));
+  assert.match(summarySql, /COUNT\(\*\)=COUNT\(proteina_g\) AS protein_known/);
+  assert.match(summarySql, /v\.fecha_inicio<=d\.fecha_consumo/);
+  assert.match(summarySql, /v\.fecha_fin>=d\.fecha_consumo/);
+  assert.match(summarySql, /COUNT\(CASE WHEN protein>=goal THEN 1 END\).*weekly_protein WHERE goal>0/);
+  assert.match(summarySql, /WITH RECURSIVE daily AS/);
+  assert.match(summarySql, /JSON_ARRAYAGG\(JSON_OBJECT\('date',DATE_FORMAT\(day_date/);
+  assert.match(summarySql, /'goalChanges',\(SELECT COALESCE\(JSON_ARRAYAGG/);
   assert.equal((summarySql.match(/JOIN registros_comida_items i/g) || []).length, 1, 'Las fuentes deben contarse en una única agregación');
   assert.equal((summarySql.match(/LEFT JOIN registros_entrenamientos t/g) || []).length, 2, 'Una agregación de actividad por periodo');
   assert.ok(summarySql.includes("'manualMinutes',SUM(CASE WHEN t.origen='manual' THEN t.duracion_minutos END)"), 'Sin sesiones debe conservar NULL, no cero');

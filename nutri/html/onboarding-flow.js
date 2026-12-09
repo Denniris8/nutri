@@ -40,6 +40,7 @@ window.fetch = async (...args) => {
     progressCacheRevision += 1;
     progressRequests.clear();
     biometricTrendsCache = null;
+    plicometricProgressCache = null;
     biometricTrendsRequest?.controller.abort();
     biometricTrendsRequest = null;
   }
@@ -2138,7 +2139,7 @@ function foodMacroLines(text) {
         const label = cells[cell];
         if (!nutrient.test(label) || excluded.test(label)) continue;
         if (/\d/.test(label)) result.push(label);
-        else if (/^\d/.test(cells[cell + 1] || '')) result.push(`${label} ${cells[++cell]}`);
+        else if (/^\d/.test(cells[cell + 1] || '') && !/^\d/.test(cells[cell + 2] || '')) result.push(`${label} ${cells[++cell]}`);
       }
       continue;
     }
@@ -2228,7 +2229,6 @@ async function readFoodPhoto(photo) {
   const button = document.querySelector('#takeFoodPhotoButton');
   const saveButton = document.querySelector('#saveFoodButton');
   const feedback = document.querySelector('#foodEntryFeedback');
-  const description = document.querySelector('#foodDescription');
   foodPhotoPending = true;
   const draftId = foodRequestId;
   button.disabled = true;
@@ -2245,13 +2245,23 @@ async function readFoodPhoto(photo) {
     if (draftId !== foodRequestId) return;
     if (!response.ok) throw new Error(result.error || 'No se pudo leer la foto.');
     const recognizedText = typeof result.text === 'string' ? foodMacroLines(result.text) : '';
-    if (!recognizedText) throw new Error('No se reconocieron claramente calorías, proteínas, carbohidratos o grasas en la etiqueta.');
-    const combined = [description.value.trim(), recognizedText].filter(Boolean).join('\n\n');
-    if (combined.length > 5000) throw new Error('El texto reconocido excede el límite del chat; escribe solo los valores de macros.');
-    description.value = combined;
-    feedback.textContent = 'Revisa el texto reconocido y envíalo al chat para continuar.';
-    description.focus();
-    notifyApp('Foto leída. Revisa los macros reconocidos y envíalos al chat.', 'success');
+    if (!result.text?.trim()) throw new Error('No se reconoció texto en la etiqueta. Intenta con otra foto o introduce los valores manualmente.');
+    resetFoodLabel();
+    const reference = document.querySelector('#labelOcrText');
+    reference.textContent = result.text;
+    reference.hidden = false;
+    const patterns = [/^(?:calories|calorías|energía|energy)\s*[: ]*\s*(\d+(?:[.,]\d+)?)\s*(?:kcal)?$/i,
+      /^(?:proteínas?|proteins?)\s*[: ]*\s*(\d+(?:[.,]\d+)?)\s*g$/i,
+      /^(?:carbohidratos?|carbohydrates?|total carbs?)\s*[: ]*\s*(\d+(?:[.,]\d+)?)\s*g$/i,
+      /^(?:grasa(?:s totales?)?|total fat|fat)\s*[: ]*\s*(\d+(?:[.,]\d+)?)\s*g$/i];
+    patterns.forEach((pattern, index) => {
+      const matches = recognizedText.split('\n').map(line => line.match(pattern)).filter(Boolean);
+      if (matches.length === 1) labelForm.elements[foodMacroKeys[index]].value = matches[0][1].replace(',', '.');
+    });
+    document.querySelector('#foodLabelPanel').open = true;
+    labelForm.elements.basis.focus();
+    feedback.textContent = 'Confirma la base, los valores y cuánto consumiste antes de añadir la etiqueta.';
+    notifyApp(feedback.textContent, 'info');
   } catch (error) {
     if (draftId !== foodRequestId) return;
     feedback.textContent = error.message || 'No se pudo leer la foto.';
@@ -2455,7 +2465,7 @@ async function openFoodComposer(trigger, correction = null) {
   foodTrigger = trigger;
   const keepComposer = foodSessionReady && (foodOpenCodeSessionActive || foodPreviewEdits.length || foodTargetEntryId ||
     document.querySelector('#foodDescription').value.trim() || document.querySelector('#foodChatMessages')?.querySelector('[data-role="user"]'));
-  if (keepComposer || foodPending || foodPhotoPending || foodSessionPreparing) {
+  if (keepComposer || (foodSessionReady && document.querySelector('#foodLabelPanel')?.open) || foodPending || foodPhotoPending || foodSessionPreparing) {
     if (!foodDialog.open) foodDialog.showModal();
     if (correction) notifyApp('Continúa o descarta el borrador abierto antes de corregir otra comida.', 'info');
     return;
@@ -2466,6 +2476,7 @@ async function openFoodComposer(trigger, correction = null) {
   const description = document.querySelector('#foodDescription');
   const saveButton = document.querySelector('#saveFoodButton');
   const generation = foodPending ? foodSessionGeneration : ++foodSessionGeneration;
+  resetFoodLabel();
   if (!foodPending) {
     foodSessionReady = false;
     foodSessionPreparing = true;
@@ -2829,6 +2840,8 @@ if (dashboardTabs.length) {
 }
 
 let progressLoadId = 0;
+let plicometricProgressCache = null;
+let plicometricProgressRequest = null;
 async function loadBiometricTrends(days, end) {
   const container = document.querySelector('#progressBiometricsCharts');
   const panel = container?.closest('.progress-biometrics');
@@ -2895,13 +2908,13 @@ async function loadBiometricTrends(days, end) {
       const values = points.map((point) => point.value);
       const min = Math.min(...values);
       const max = Math.max(...values);
-      const x = (index) => 12 + index * (296 / Math.max(sourceRecords.length - 1, 1));
+    const x = (point) => 12 + (Date.parse(`${point.date}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / Math.max(Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`), 1) * 296;
       const y = (value) => 68 - (max === min ? 0 : (value - min) / (max - min) * 48);
       for (let index = 1; index < points.length; index++) {
         const line = document.createElementNS(chart.namespaceURI, 'line');
-        line.setAttribute('x1', x(points[index - 1].index));
+        line.setAttribute('x1', x(points[index - 1]));
         line.setAttribute('y1', y(points[index - 1].value));
-        line.setAttribute('x2', x(points[index].index));
+        line.setAttribute('x2', x(points[index]));
         line.setAttribute('y2', y(points[index].value));
         chart.append(line);
       }
@@ -2909,7 +2922,7 @@ async function loadBiometricTrends(days, end) {
         const averages = points.map((point, index) => index < 2 ? null : points.slice(index - 2, index + 1).reduce((sum, item) => sum + item.value, 0) / 3);
         for (let index = 2; index < points.length; index++) {
           const circle = document.createElementNS(chart.namespaceURI, 'circle');
-          circle.setAttribute('cx', x(points[index].index));
+          circle.setAttribute('cx', x(points[index]));
           circle.setAttribute('cy', y(averages[index]));
           circle.setAttribute('r', '3');
           circle.setAttribute('class', 'weight-moving-average');
@@ -2917,9 +2930,9 @@ async function loadBiometricTrends(days, end) {
         }
         for (let index = 3; index < points.length; index++) {
           const line = document.createElementNS(chart.namespaceURI, 'line');
-          line.setAttribute('x1', x(points[index - 1].index));
+          line.setAttribute('x1', x(points[index - 1]));
           line.setAttribute('y1', y(averages[index - 1]));
-          line.setAttribute('x2', x(points[index].index));
+          line.setAttribute('x2', x(points[index]));
           line.setAttribute('y2', y(averages[index]));
           line.setAttribute('class', 'weight-moving-average');
           chart.append(line);
@@ -2927,13 +2940,13 @@ async function loadBiometricTrends(days, end) {
       }
       for (const point of points) {
         const circle = document.createElementNS(chart.namespaceURI, 'circle');
-        circle.setAttribute('cx', x(point.index));
+        circle.setAttribute('cx', x(point));
         circle.setAttribute('cy', y(point.value));
         circle.setAttribute('r', '4');
         circle.setAttribute('aria-label', `${point.date}: ${format.format(point.value)} ${unit}, ${point.source}`);
         chart.append(circle);
         const date = document.createElementNS(chart.namespaceURI, 'text');
-        date.setAttribute('x', x(point.index));
+        date.setAttribute('x', x(point));
         date.setAttribute('y', '96');
         date.setAttribute('text-anchor', 'middle');
         date.textContent = point.date.slice(5);
@@ -2946,13 +2959,110 @@ async function loadBiometricTrends(days, end) {
       container.append(card);
     }
     if (!container.childElementCount) container.textContent = 'Aún no hay mediciones biométricas disponibles.';
-    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando hasta 5 registros para cada métrica y todas las mediciones de peso (${weights.length}) del ${start} al ${end}; el promedio móvil usa 3 lecturas observadas y no interpola faltantes. El espaciado representa el orden de registros; cada lectura indica su fuente.`;
+    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando hasta 5 registros por métrica y los ${weights.length} pesajes observados del ${start} al ${end}; la posición horizontal refleja fechas reales. El promedio móvil usa 3 lecturas observadas y no interpola faltantes.`;
   } catch {
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
     container.textContent = 'No se pudieron cargar los registros biométricos.';
     notifyApp('No se pudieron cargar las tendencias biométricas.', 'error');
   } finally {
     if (loadId === biometricTrendsLoadId) panel?.setAttribute('aria-busy', 'false');
+  }
+}
+
+function weeklyReviewText(current, body, start, end) {
+  const { evaluated, met } = current.weeklyProtein || { evaluated: 0, met: 0 };
+  const protein = evaluated > 0
+    ? `Alcanzaste la meta de proteína en ${met} de ${evaluated} días evaluables según las comidas guardadas (pueden incluir estimaciones).`
+    : 'No hay días con proteína registrada completa y una meta vigente para comparar.';
+  const weight = body.measurements > 1 && body.firstDate !== body.lastDate
+    ? `${body.measurements} pesajes manuales o BIA: de ${body.firstKg} kg (${body.firstDate}) a ${body.lastKg} kg (${body.lastDate}).`
+    : `${body.measurements} ${body.measurements === 1 ? 'pesaje' : 'pesajes'}; faltan pesajes en fechas distintas para comparar el peso.`;
+  return `${start} al ${end}: registraste comidas en ${current.loggedDays} de 7 días. ${protein} Los días sin registro o sin meta no cuentan como incumplimientos. ${weight}`;
+}
+
+function renderWeeklyDays(days) {
+  const container = document.querySelector('#weeklyReviewDays');
+  if (!container) return;
+  const labels = { met: 'Meta alcanzada', below: 'Bajo lo registrado', no_goal: 'Sin meta', incomplete: 'Macros incompletos', pending: 'Pendiente', none: 'Sin registro' };
+  container.replaceChildren(...(days || []).map(day => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'weekly-review-day';
+    button.dataset.state = day.state;
+    button.setAttribute('aria-label', `${day.date}: ${labels[day.state]}${day.protein != null ? `, ${day.protein} g de proteína${day.goal != null ? ` de meta ${day.goal} g` : ''}` : ''}${day.estimated ? ', contiene macros estimados' : ''}. Abrir diario`);
+    const weekday = document.createElement('strong');
+    weekday.textContent = new Intl.DateTimeFormat('es-MX', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day.date}T12:00:00Z`));
+    const status = document.createElement('span');
+    status.textContent = day.protein != null && day.goal != null
+      ? `${formatWeeklyNumber(day.protein)}/${formatWeeklyNumber(day.goal)} g · ${labels[day.state]}${day.estimated ? ' · estimado' : ''}`
+      : labels[day.state];
+    button.append(weekday, status);
+    button.addEventListener('click', () => {
+      const url = new URL(window.location.href);
+      url.searchParams.set('date', day.date);
+      url.searchParams.set('view', 'today');
+      window.location.assign(url.href);
+    });
+    return button;
+  }));
+}
+function formatWeeklyNumber(value) { return new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 }).format(value); }
+
+async function loadPlicometricProgress(days, end, loadId) {
+  const container = document.querySelector('#progressPlicometricsMetrics');
+  const panel = container?.closest('.progress-plicometrics');
+  if (!container) return;
+  const startDate = new Date(`${end}T12:00:00Z`);
+  startDate.setUTCDate(startDate.getUTCDate() - days + 1);
+  const start = startDate.toISOString().slice(0, 10);
+  const key = `${days}:${end}`;
+  panel?.setAttribute('aria-busy', 'true');
+  try {
+    if (!plicometricProgressCache || plicometricProgressCache.key !== key || Date.now() - plicometricProgressCache.savedAt >= 30000) {
+      if (!plicometricProgressRequest) {
+        const promise = fetch('/api/plicometrics', { credentials: 'same-origin' })
+          .then(async response => {
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            if (!Array.isArray(data.records)) throw new Error();
+            plicometricProgressCache = { records: data.records, key, savedAt: Date.now() };
+            return data.records;
+          }).finally(() => { if (plicometricProgressRequest === promise) plicometricProgressRequest = null; });
+        plicometricProgressRequest = promise;
+      }
+      const records = await plicometricProgressRequest;
+      plicometricProgressCache = { records, key, savedAt: Date.now() };
+    }
+    if (loadId !== progressLoadId) return;
+    const labels = [['tricepsMm', 'Tríceps'], ['bicepsMm', 'Bíceps'], ['subescapularMm', 'Subescapular'], ['suprailiacoMm', 'Suprailíaco'], ['abdominalMm', 'Abdominal'], ['musloAnteriorMm', 'Muslo anterior'], ['pantorrillaMm', 'Pantorrilla']];
+    const records = plicometricProgressCache.records.filter(record => record.fecha >= start && record.fecha <= end).sort((a, b) => a.fecha.localeCompare(b.fecha));
+    const format = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 2 });
+    container.replaceChildren();
+    let siteCount = 0;
+    for (const [key, label] of labels) {
+      const points = records.filter(record => record[key] != null && Number.isFinite(Number(record[key])));
+      if (!points.length) continue;
+      siteCount += 1;
+      const first = points[0];
+      const last = points.at(-1);
+      const differentDates = first.fecha !== last.fecha;
+      const item = document.createElement('article');
+      item.className = 'progress-nutrition-metric';
+      const title = document.createElement('h3');
+      title.textContent = label;
+      const value = document.createElement('strong');
+      value.textContent = differentDates ? `${format.format(Number(last[key]) - Number(first[key]))} mm` : 'Una fecha';
+      const detail = document.createElement('p');
+      detail.textContent = `${points.length} medición${points.length === 1 ? '' : 'es'} · ${first.fecha}: ${format.format(first[key])} mm${differentDates ? ` → ${last.fecha}: ${format.format(last[key])} mm` : ''}`;
+      item.append(title, value, detail);
+      container.append(item);
+    }
+    if (!siteCount) container.textContent = `Sin pliegues registrados del ${start} al ${end}.`;
+    document.querySelector('#progressPlicometricsCaption').textContent = `Hasta 100 registros recientes, del ${start} al ${end}; diferencia por sitio solo cuando hay fechas distintas. Los milímetros no se convierten en porcentaje de grasa.`;
+  } catch {
+    if (loadId === progressLoadId) container.textContent = 'No se pudieron cargar las mediciones de pliegues.';
+  } finally {
+    if (loadId === progressLoadId) panel?.setAttribute('aria-busy', 'false');
   }
 }
 
@@ -2970,18 +3080,24 @@ async function loadProgressNutrition() {
   const summaryPanel = summary?.closest('.progress-period-summary');
   if (!metrics || !summary) return;
   const days = Number(document.querySelector('#rangeSelect')?.value || 30);
+  const weekly = document.querySelector('#weeklyReview');
+  const weeklyText = document.querySelector('#weeklyReviewText');
+  const weeklyDays = document.querySelector('#weeklyReviewDays');
+  if (weekly) weekly.hidden = days !== 7;
+  if (weeklyText && days === 7) weeklyText.textContent = 'Cargando cierre semanal…';
   const end = document.querySelector('#daySelect')?.value || localDate();
+  void loadPlicometricProgress(days, end, loadId);
   const shiftDate = (date, offset) => {
     const shifted = new Date(`${date}T12:00:00Z`);
     shifted.setUTCDate(shifted.getUTCDate() + offset);
     return shifted.toISOString().slice(0, 10);
   };
   const formatDate = (date) => new Intl.DateTimeFormat('es-MX', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(`${date}T12:00:00Z`));
-  const currentStart = shiftDate(end, 1 - days);
+    const currentStart = shiftDate(end, 1 - days);
   const previousEnd = shiftDate(currentStart, -1);
   const previousStart = shiftDate(previousEnd, 1 - days);
   const rangeCaption = document.querySelector('#progressRangeCaption');
-  if (rangeCaption) rangeCaption.textContent = `Seleccionado: ${formatDate(currentStart)}–${formatDate(end)} (${days} días). Comparación anterior: ${formatDate(previousStart)}–${formatDate(previousEnd)} (${days} días).`;
+    if (rangeCaption) rangeCaption.textContent = `Seleccionado: ${formatDate(currentStart)}–${formatDate(end)} (${days} días). Comparación anterior: ${formatDate(previousStart)}–${formatDate(previousEnd)} (${days} días).`;
   void loadBiometricTrends(days, end);
   const cacheKey = `${days}:${end}`;
   nutritionPanel.setAttribute('aria-busy', 'true');
@@ -3006,6 +3122,14 @@ async function loadProgressNutrition() {
     }
     if (loadId !== progressLoadId) return;
     const { nutrition, body, activity, plicometric } = data;
+    if (rangeCaption && nutrition.goalChanges?.length) {
+      const goals = nutrition.goalChanges.map(change => `${formatDate(change.date)}: proteína ${change.protein == null ? 'sin meta' : `${formatWeeklyNumber(change.protein)} g`}, energía ${change.kcal == null ? 'sin meta' : `${formatWeeklyNumber(change.kcal)} kcal`}`).join('; ');
+      rangeCaption.textContent += ` Cambios de plan: ${goals}.`;
+    }
+    if (weeklyText && days === 7) {
+      weeklyText.textContent = weeklyReviewText(nutrition.current, body.current, currentStart, end);
+      renderWeeklyDays(nutrition.current.weeklyDays || []);
+    } else if (weeklyDays) weeklyDays.replaceChildren();
     const format = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
     const labels = [['Calorías', 'kcal', 'kcal', 'var(--kcal)'], ['Proteína', 'protein', 'g', 'var(--protein)'], ['Carbohidratos', 'carbs', 'g', 'var(--carbs)'], ['Grasas', 'fat', 'g', 'var(--fat)']];
     metrics.replaceChildren(...labels.map(([label, key, unit]) => {
@@ -3030,7 +3154,7 @@ async function loadProgressNutrition() {
     if (chartTargets.length) {
       const legend = document.createElement('p');
       legend.className = 'progress-chart-legend';
-      legend.textContent = 'Promedio de días completos frente a la meta del mismo plan, vigente durante todo el periodo; escala hasta 150%.';
+      legend.textContent = 'Promedio de ingesta registrada en días con macros completos, frente a la meta del mismo plan vigente todo el periodo; no confirma registro de todas las comidas del día.';
       nutritionChart.append(legend);
       for (const [label, key, unit, color] of chartTargets) {
         const goal = Number(nutrition.goals[key]);
@@ -3058,11 +3182,11 @@ async function loadProgressNutrition() {
         ? 'No se compara con una meta porque ningún plan estuvo vigente durante todo el periodo.'
         : 'No hay metas numéricas para comparar en el plan que cubrió todo el periodo.';
     }
-    document.querySelector('#progressNutritionCaption').textContent = `Promedio calculado solo con ${nutrition.current.completeDays} de ${days} días con macros completos. Incluye macros estimados; los días faltantes no cuentan como cero.`;
+    document.querySelector('#progressNutritionCaption').textContent = `Promedio de ingesta registrada en ${nutrition.current.completeDays} de ${days} días con macros completos. Esto no confirma que se hayan registrado todas las comidas; incluye macros estimados y no cuenta días sin datos como cero.`;
     const adherence = document.querySelector('#progressAdherence');
     if (adherence) adherence.textContent = !nutrition.goals || nutrition.goals.kcal <= 0 || nutrition.current.kcal == null
       ? `Adherencia calórica no disponible; cobertura: ${nutrition.current.completeDays} días completos de ${days}.`
-      : `Adherencia promedio: la ingesta media equivale al ${format.format(nutrition.current.kcal / nutrition.goals.kcal * 100)}% de la meta calórica, con ${nutrition.current.completeDays} días completos de ${days}; no representa días individuales dentro del objetivo.`;
+      : `La ingesta calórica registrada promedia ${format.format(nutrition.current.kcal / nutrition.goals.kcal * 100)}% de la meta, en ${nutrition.current.completeDays} de ${days} días con macros completos; no confirma registro total del día ni representa días individuales dentro del objetivo.`;
     const current = nutrition.current;
     const previous = nutrition.previous;
     summaryChart.replaceChildren();
@@ -3081,15 +3205,17 @@ async function loadProgressNutrition() {
       }
       return item;
     };
-    const weightDelta = (period) => period.measurements > 1 && period.firstKg != null && period.lastKg != null
+    const weightDelta = (period) => period.measurements > 1 && period.firstDate !== period.lastDate && period.firstKg != null && period.lastKg != null
       ? Number(period.lastKg) - Number(period.firstKg) : null;
     const weightCoverage = (period) => !period.measurements ? 'Sin mediciones' : `${period.measurements} medición${period.measurements === 1 ? '' : 'es'}${period.firstDate ? `; primera ${period.firstDate}${period.firstKg == null ? '' : `: ${format.format(Number(period.firstKg))} kg`}` : ''}${period.lastDate && period.lastDate !== period.firstDate ? `; última ${period.lastDate}${period.lastKg == null ? '' : `: ${format.format(Number(period.lastKg))} kg`}` : ''}`;
     const currentWeightDelta = weightDelta(body.current);
     const previousWeightDelta = weightDelta(body.previous);
     const signedKg = (value) => `${value > 0 ? '+' : ''}${format.format(value)} kg`;
+    const nutritionComparable = current.completeDays >= Math.ceil(days / 2) && previous.completeDays >= Math.ceil(days / 2)
+      && Math.abs(current.completeDays - previous.completeDays) <= 2;
     correlation.replaceChildren(
-      metric('Ingesta promedio', current.kcal == null ? 'Sin días completos' : `${format.format(current.kcal)} kcal/día`, `${current.completeDays} días completos de ${days}; anterior: ${previous.kcal == null ? 'sin días completos' : `${format.format(previous.kcal)} kcal/día en ${previous.completeDays} días`}`),
-      metric('Cambio entre mediciones de peso', currentWeightDelta == null ? body.current.measurements ? 'Una medición; no hay cambio calculable' : 'Sin mediciones' : signedKg(currentWeightDelta), `${weightCoverage(body.current)}. Anterior: ${weightCoverage(body.previous)}.`),
+      metric('Ingesta promedio registrada', current.kcal == null ? 'Sin datos suficientes' : `${format.format(current.kcal)} kcal/día`, `${current.completeDays}/${days} días con macros completos; anterior: ${previous.kcal == null ? 'sin promedio' : `${format.format(previous.kcal)} kcal/día, ${previous.completeDays}/${days} días`}${nutritionComparable ? '' : '. Cobertura insuficiente o desigual: no se concluye una tendencia entre periodos.'}`),
+      metric('Cambio entre mediciones de peso', currentWeightDelta == null ? body.current.measurements ? 'Sin cambio calculable entre fechas distintas' : 'Sin mediciones' : signedKg(currentWeightDelta), `${weightCoverage(body.current)}. Anterior: ${weightCoverage(body.previous)}.`),
     );
     const activityRows = [
       ['Promedio de pasos/día', activity.current.avgSteps, activity.previous.avgSteps, 'pasos'],
@@ -3139,7 +3265,7 @@ async function loadProgressNutrition() {
     const sources = nutrition.quality.macroSources;
     const otherSources = Math.max(0, sources.items - sources.usda - sources.openfoodfacts - sources.declared - sources.web - sources.websearch - sources.opencode);
     quality.replaceChildren(
-      metric('Días con comidas completadas', `${current.loggedDays} / ${days}`, `Días completos en macros: ${current.completeDays} · incompletos: ${current.incompleteDays}.`),
+      metric('Días con comidas registradas', `${current.loggedDays} / ${days}`, `Con macros completos registrados: ${current.completeDays} · incompletos: ${current.incompleteDays}. No confirma que se hayan registrado todas las comidas del día.`),
       metric('Días sin comida completada', String(Math.max(0, days - current.loggedDays)), 'No equivalen a consumo cero; los registros pendientes se muestran por separado.'),
       metric('Alimentos por origen de macros', `${sources.items} alimentos`, `USDA ${sources.usda} · Open Food Facts ${sources.openfoodfacts} · usuario ${sources.declared} · websearch no verificado ${sources.websearch} · webfetch heredado ${sources.web} · OpenCode ${sources.opencode} · otros/sin origen ${otherSources}. Marcados estimados: ${sources.estimated} (pueden solaparse con el origen).`),
       metric('Mediciones de peso', String(body.current.measurements), `Periodo anterior: ${body.previous.measurements}`),
@@ -3149,27 +3275,27 @@ async function loadProgressNutrition() {
       metric('Sesiones registradas', String(activity.current.trainingSessions), `Manual: ${activity.current.manualSessions} · dispositivo: ${activity.current.deviceSessions}`),
     );
     const notes = [];
-    if (current.kcal != null && previous.kcal != null) {
+    if (current.kcal != null && previous.kcal != null && nutritionComparable) {
       const delta = current.kcal - previous.kcal;
       const pct = previous.kcal ? Math.round(delta / previous.kcal * 100) : null;
       const direction = delta > 0 ? 'subió' : delta < 0 ? 'bajó' : 'se mantuvo';
       notes.push(`Ingesta promedio ${direction} ${format.format(Math.abs(delta))} kcal/día${pct == null ? '' : ` (${pct > 0 ? '+' : ''}${pct}%)`}`);
-      for (const [label, key] of [['proteína', 'protein'], ['carbohidratos', 'carbs'], ['grasas', 'fat']]) {
+      for (const [label, key] of nutritionComparable ? [['proteína', 'protein'], ['carbohidratos', 'carbs'], ['grasas', 'fat']] : []) {
         if (current[key] != null && previous[key] != null) {
           const change = current[key] - previous[key];
           notes.push(change === 0 ? `${label} se mantuvo` : `${label} ${change > 0 ? '+' : ''}${format.format(change)} g/día`);
         }
       }
-    } else notes.push('Faltan días con macros completos para comparar ingesta');
+    } else notes.push(`Ingesta registrada: ${current.kcal == null ? 'sin promedio actual' : `${format.format(current.kcal)} kcal/día en ${current.completeDays}/${days} días`} frente a ${previous.kcal == null ? 'sin promedio anterior' : `${format.format(previous.kcal)} kcal/día en ${previous.completeDays}/${days} días`}; ${nutritionComparable ? 'comparación disponible' : 'cobertura insuficiente o desigual, sin conclusión de tendencia'}`);
     if (currentWeightDelta != null) notes.push(`peso actual ${signedKg(currentWeightDelta)}`);
-    else notes.push('faltan dos mediciones de peso para calcular su tendencia actual');
+    else notes.push('faltan pesajes en fechas distintas para calcular la tendencia actual');
     if (previousWeightDelta != null) notes.push(`peso en periodo anterior ${signedKg(previousWeightDelta)}`);
     if (activity.current.avgSteps != null && activity.previous.avgSteps != null) {
       const stepDelta = activity.current.avgSteps - activity.previous.avgSteps;
       notes.push(stepDelta === 0 ? 'pasos promedio se mantuvieron' : `pasos promedio ${stepDelta > 0 ? '+' : ''}${format.format(stepDelta)}/día`);
     } else notes.push('pasos insuficientes para comparar');
     if (activity.current.trainingSessions != null && activity.previous.trainingSessions != null) notes.push(activity.current.trainingSessions === activity.previous.trainingSessions ? `sesiones se mantuvieron en ${activity.current.trainingSessions}` : `sesiones ${activity.current.trainingSessions} actuales frente a ${activity.previous.trainingSessions} anteriores`);
-    notes.push(`${current.completeDays}/${days} días con macros completos (${current.incompleteDays} días incompletos, ${nutrition.quality.currentPending} registros pendientes y ${Math.max(0, days - current.loggedDays)} días sin comidas completadas)`);
+    notes.push(`${current.completeDays}/${days} días con macros completos registrados (${current.incompleteDays} incompletos, ${nutrition.quality.currentPending} registros pendientes y ${Math.max(0, days - current.loggedDays)} días sin comidas completadas; no confirma registro total del día)`);
     summary.textContent = `${notes.join('. ')}. Son asociaciones descriptivas, no evidencia de causalidad ni predicción de composición corporal.`;
     if (current.kcal != null && previous.kcal != null) {
       const max = Math.max(current.kcal, previous.kcal, 1);
@@ -3194,6 +3320,7 @@ async function loadProgressNutrition() {
     if (loadId !== progressLoadId) return;
     metrics.textContent = 'No se pudieron cargar los datos nutricionales.';
     summary.textContent = 'No se pudo calcular el resumen del periodo.';
+    if (weeklyText && days === 7) weeklyText.textContent = 'No se pudo cargar el cierre semanal.';
     correlation.textContent = activityMetrics.textContent = quality.textContent = 'No se pudieron cargar estos datos.';
     nutritionChart.replaceChildren();
     summaryChart.replaceChildren();
@@ -3446,17 +3573,30 @@ function foodMacroSummary(values) {
   return `${energy} kcal · Proteína ${protein} g · Carbohidratos ${carbs} g · Grasa ${fat} g`;
 }
 const labelForm = document.querySelector('#foodLabelForm');
+function resetFoodLabel() {
+  if (!labelForm) return;
+  labelForm.reset();
+  const reference = document.querySelector('#labelOcrText');
+  reference.textContent = '';
+  reference.hidden = true;
+  document.querySelector('#foodLabelPanel').open = false;
+  labelServing();
+}
 function labelServing() {
   const fields = labelForm.elements;
-  const perPortion = fields.basis.value === 'portion';
-  fields.portion.disabled = !perPortion;
-  fields.portion.required = perPortion;
-  fields.portion.parentElement.hidden = !perPortion;
-  const base = perPortion ? fields.portion.valueAsNumber : 100;
-  const grams = fields.grams.valueAsNumber;
+  const perPortion = ['portion', 'package'].includes(fields.basis.value);
+  fields.unit.options[1].disabled = !perPortion;
+  if (!perPortion) fields.unit.value = 'g';
+  const counted = perPortion && fields.unit.value === 'units';
+  document.querySelector('#labelBaseWeight').textContent = fields.basis.value === 'package' ? 'Gramos por envase' : 'Gramos por porción';
+  fields.portion.required = perPortion && !counted;
+  fields.portion.disabled = !fields.portion.required;
+  fields.portion.parentElement.hidden = fields.portion.disabled;
+  const base = counted ? 1 : perPortion ? fields.portion.valueAsNumber : fields.basis.value === '100' ? 100 : NaN;
+  const amount = fields.grams.valueAsNumber;
   const values = foodMacroKeys.map((key) => {
     const declared = fields[key].valueAsNumber;
-    return base > 0 && grams > 0 && declared >= 0 ? Number((declared * grams / base).toFixed(2)) : NaN;
+    return base > 0 && amount > 0 && declared >= 0 ? Number((declared * amount / base).toFixed(2)) : NaN;
   });
   labelForm.querySelector('output').textContent = foodMacroSummary(values);
   return values;
@@ -3464,19 +3604,22 @@ function labelServing() {
 labelForm?.addEventListener('input', labelServing);
 labelForm?.addEventListener('submit', (event) => {
   event.preventDefault();
-  if (!foodSessionReady || foodPending) { notifyApp('Espera a que el compositor esté disponible.', 'info'); return; }
+  if (!foodSessionReady || foodPending || foodPhotoPending) { notifyApp('Espera a que el compositor esté disponible.', 'info'); return; }
   const name = labelForm.elements.food.value.trim();
   const values = labelServing();
   if (!name || name.includes('|') || !values.every(Number.isFinite)) { notifyApp('Revisa el nombre, la porción y los valores de la etiqueta.', 'error'); return; }
   const [energy, protein, carbs, fat] = values;
-  const line = `${name} | cantidad consumida: ${labelForm.elements.grams.valueAsNumber} g | ${energy} kcal; ${protein} g proteínas; ${carbs} g carbohidratos; ${fat} g grasas`;
+  const fields = labelForm.elements;
+  const unit = fields.basis.value === 'package' ? 'envase' : 'porción';
+  const counted = fields.unit.value === 'units';
+  const basis = fields.basis.value === '100' ? '100 g' : counted ? unit : `${unit} de ${fields.portion.valueAsNumber} g`;
+  const consumedUnit = counted ? (unit === 'envase' ? 'envase(s)' : 'porción(es)') : 'g';
+  const line = `${name} | etiqueta por ${basis}; cantidad consumida: ${fields.grams.valueAsNumber} ${consumedUnit} | total consumido: ${energy} kcal; ${protein} g proteínas; ${carbs} g carbohidratos; ${fat} g grasas`;
   const description = document.querySelector('#foodDescription');
   const text = [description.value.trim(), line].filter(Boolean).join('\n');
   if (text.length > description.maxLength) { notifyApp('La etiqueta supera el largo disponible del mensaje.', 'error'); return; }
   description.value = text;
-  labelForm.reset();
-  labelServing();
-  document.querySelector('#foodLabelPanel').open = false;
+  resetFoodLabel();
   description.focus();
   updateFoodButtonLabel();
 });

@@ -936,15 +936,32 @@ COMMIT;`);
           FROM (SELECT COUNT(*) AS stepDays,AVG(pasos) AS avgSteps FROM registros_pasos_diarios WHERE usuario_id=${claims.sub} AND ${dates('fecha')}) s
           LEFT JOIN registros_entrenamientos t ON t.usuario_id=${claims.sub} AND ${dates('DATE(creado_en)')}
           GROUP BY s.stepDays,s.avgSteps)`;
-        const [result, body, activity, plicometric] = (await dbQuery(`WITH daily AS (
-  SELECT fecha_consumo,COUNT(*) AS meals,
+         const [result, body, activity, plicometric] = (await dbQuery(`WITH RECURSIVE daily AS (
+  SELECT fecha_consumo,COUNT(*) AS meals,COUNT(*)=COUNT(proteina_g) AS protein_known,
     COUNT(*)=COUNT(energia_kcal) AND COUNT(*)=COUNT(proteina_g) AND COUNT(*)=COUNT(carbohidratos_g) AND COUNT(*)=COUNT(grasa_g) AS complete,
     SUM(energia_kcal) AS kcal,SUM(proteina_g) AS protein,SUM(carbohidratos_g) AS carbs,SUM(grasa_g) AS fat
   FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado='completado'
     AND fecha_consumo BETWEEN DATE_SUB(${textSql(end)},INTERVAL ${periodOffset} DAY) AND ${textSql(end)}
-  GROUP BY fecha_consumo
-)
+   GROUP BY fecha_consumo
+ ), calendar AS (
+   SELECT DATE_SUB(${textSql(end)},INTERVAL 6 DAY) AS day_date
+   UNION ALL SELECT DATE_ADD(day_date,INTERVAL 1 DAY) FROM calendar WHERE day_date<${textSql(end)}
+ ), weekly_days AS (
+   SELECT c.day_date,COALESCE(d.meals,0) AS meals,
+     (SELECT COUNT(*) FROM registros_comidas e WHERE e.usuario_id=${claims.sub} AND e.fecha_consumo=c.day_date) AS total_entries,
+     d.protein,d.protein_known,
+     (SELECT p.objetivo_proteinas_g FROM vigencias_planes_entrenamiento v JOIN planes_entrenamiento p ON p.id=v.plan_id AND p.usuario_id=v.usuario_id
+       WHERE v.usuario_id=${claims.sub} AND v.fecha_inicio<=c.day_date AND (v.fecha_fin IS NULL OR v.fecha_fin>=c.day_date)
+       ORDER BY v.fecha_inicio DESC,v.id DESC LIMIT 1) AS goal,
+     EXISTS(SELECT 1 FROM registros_comida_items i JOIN registros_comidas e ON e.id=i.registro_comida_id
+       WHERE e.usuario_id=${claims.sub} AND e.fecha_consumo=c.day_date AND e.estado='completado' AND i.estado_macros='estimado') AS estimated
+   FROM calendar c LEFT JOIN daily d ON d.fecha_consumo=c.day_date
+ ), weekly_protein AS (
+   SELECT protein,goal FROM weekly_days WHERE ${days}=7 AND meals>0 AND protein_known AND goal>0
+ )
 SELECT JSON_OBJECT('days',${days},'current',JSON_OBJECT(
+  'weeklyProtein',(SELECT JSON_OBJECT('evaluated',COUNT(*),'met',COUNT(CASE WHEN protein>=goal THEN 1 END)) FROM weekly_protein),
+  'weeklyDays',(SELECT JSON_ARRAYAGG(JSON_OBJECT('date',DATE_FORMAT(day_date,'%Y-%m-%d'),'meals',meals,'goal',goal,'protein',protein,'estimated',estimated,'state',CASE WHEN meals=0 THEN IF(total_entries>0,'pending','none') WHEN NOT protein_known THEN 'incomplete' WHEN goal IS NULL OR goal<=0 THEN 'no_goal' WHEN protein>=goal THEN 'met' ELSE 'below' END)) FROM weekly_days WHERE ${days}=7),
   'loggedDays',(SELECT COUNT(DISTINCT fecha_consumo) FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado='completado' AND ${currentDates('fecha_consumo')}),
   'completeDays',COUNT(CASE WHEN fecha_consumo>=${currentStart} AND complete THEN 1 END),
   'incompleteDays',COUNT(CASE WHEN fecha_consumo>=${currentStart} AND NOT complete THEN 1 END),
@@ -959,9 +976,10 @@ SELECT JSON_OBJECT('days',${days},'current',JSON_OBJECT(
   'carbs',AVG(CASE WHEN fecha_consumo<${currentStart} AND complete THEN carbs END),
   'fat',AVG(CASE WHEN fecha_consumo<${currentStart} AND complete THEN fat END)),
    'quality',JSON_OBJECT('currentPending',(SELECT COUNT(*) FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado<>'completado' AND ${currentDates('fecha_consumo')}),'previousPending',(SELECT COUNT(*) FROM registros_comidas WHERE usuario_id=${claims.sub} AND estado<>'completado' AND ${previousDates('fecha_consumo')}),'macroSources',(SELECT JSON_OBJECT('items',COUNT(*),'usda',COALESCE(SUM(i.fuente_macros='usda_fdc'),0),'declared',COALESCE(SUM(i.fuente_macros='declarado_usuario'),0),'web',COALESCE(SUM(i.fuente_macros='webfetch'),0),'openfoodfacts',COALESCE(SUM(i.fuente_macros='openfoodfacts'),0),'websearch',COALESCE(SUM(i.fuente_macros='websearch'),0),'opencode',COALESCE(SUM(i.fuente_macros='opencode_estimado'),0),'estimated',COALESCE(SUM(i.estado_macros='estimado'),0)) FROM registros_comidas e JOIN registros_comida_items i ON i.registro_comida_id=e.id WHERE e.usuario_id=${claims.sub} AND e.estado='completado' AND ${currentDates('e.fecha_consumo')})),
-   'goals',(SELECT JSON_OBJECT('kcal',p.objetivo_calorias_kcal,'protein',p.objetivo_proteinas_g,'carbs',p.objetivo_carbohidratos_g,'fat',p.objetivo_grasas_g) FROM vigencias_planes_entrenamiento v JOIN planes_entrenamiento p ON p.id=v.plan_id AND p.usuario_id=v.usuario_id WHERE v.usuario_id=${claims.sub} AND v.fecha_inicio<=${currentStart} AND (v.fecha_fin IS NULL OR v.fecha_fin>=${textSql(end)}) ORDER BY v.fecha_inicio DESC,v.id DESC LIMIT 1)) FROM daily;
-WITH body_records AS (
-  SELECT id,medido_en,peso_kg,medido_en>=CONCAT(${currentStart},' 00:00:00') AS current_period
+   'goals',(SELECT JSON_OBJECT('kcal',p.objetivo_calorias_kcal,'protein',p.objetivo_proteinas_g,'carbs',p.objetivo_carbohidratos_g,'fat',p.objetivo_grasas_g) FROM vigencias_planes_entrenamiento v JOIN planes_entrenamiento p ON p.id=v.plan_id AND p.usuario_id=v.usuario_id WHERE v.usuario_id=${claims.sub} AND v.fecha_inicio<=${currentStart} AND (v.fecha_fin IS NULL OR v.fecha_fin>=${textSql(end)}) ORDER BY v.fecha_inicio DESC,v.id DESC LIMIT 1),
+   'goalChanges',(SELECT COALESCE(JSON_ARRAYAGG(JSON_OBJECT('date',DATE_FORMAT(v.fecha_inicio,'%Y-%m-%d'),'kcal',p.objetivo_calorias_kcal,'protein',p.objetivo_proteinas_g,'carbs',p.objetivo_carbohidratos_g,'fat',p.objetivo_grasas_g)),JSON_ARRAY()) FROM vigencias_planes_entrenamiento v JOIN planes_entrenamiento p ON p.id=v.plan_id AND p.usuario_id=v.usuario_id WHERE v.usuario_id=${claims.sub} AND v.fecha_inicio BETWEEN ${currentStart} AND ${textSql(end)})) FROM daily;
+ WITH body_records AS (
+   SELECT id,medido_en,peso_kg,medido_en>=CONCAT(${currentStart},' 00:00:00') AS current_period
   FROM registros_biometricos WHERE usuario_id=${claims.sub}
     AND fuente IN ('manual','bia') AND peso_kg IS NOT NULL
     AND medido_en>=CONCAT(${previousStart},' 00:00:00') AND medido_en<DATE_ADD(${textSql(end)},INTERVAL 1 DAY)

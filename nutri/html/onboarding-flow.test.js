@@ -330,7 +330,8 @@ test('dashboard has responsive calendar and More exposes editable forms and acco
   assert.match(css, /grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.more-actions\s*\{\s*grid-template-columns:\s*1fr;/);
   assert.match(html, /id="accountHeightCm"/);
-  for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics', 'progressAdherence', 'progressTrainingConsistency']) assert.match(html, new RegExp(`id="${id}"`));
+  for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics', 'progressAdherence', 'progressTrainingConsistency', 'weeklyReviewDays', 'progressPlicometricsMetrics']) assert.match(html, new RegExp(`id="${id}"`));
+  assert.match(html, /7 días · cierre semanal/);
   assert.match(html, /id="progressBiometricsCharts"/);
   assert.match(html, /id="progressRangeCaption"/);
   assert.match(js, /3 lecturas observadas y no interpola faltantes/i);
@@ -381,17 +382,50 @@ test('camera resizes the entire image to fit the OCR canvas', () => {
   assert.deepEqual([...evaluate('drawnSize')], [1920, 1080]);
 });
 
-test('photo OCR text enters the food composer without auto-submitting it', async () => {
+function labelFormFixture() {
+  const form = new Element();
+  form.elements = {};
+  for (const name of ['food', 'basis', 'grams', 'unit', 'portion', 'energyKcal', 'proteinG', 'carbohydrateG', 'fatG']) {
+    const field = new Element();
+    field.parentElement = new Element();
+    Object.defineProperty(field, 'valueAsNumber', { get: () => field.value === '' ? NaN : Number(field.value) });
+    form.elements[name] = field;
+  }
+  form.reset = () => Object.values(form.elements).forEach(field => { field.value = ''; });
+  form.elements.unit.options = [{}, {}];
+  return { intl: Intl, elements: { '#foodLabelForm': form }, ids: ['foodLabelPanel', 'labelOcrText', 'labelBaseWeight'] };
+}
+
+test('OCR requiere confirmar la base y calcula solo lo consumido antes de añadir al chat', async () => {
   let foodPosts = 0;
   const { elements, evaluate } = loadFlow('', async (url) => {
     if (url === '/api/food-ocr') return { ok: true, json: async () => ({ text: '| Calories | 100 kcal | Sodium | 80 mg |\nProtein 5 g\nCarbohydrates 10 g\nTotal fat 2 g' }) };
     if (url === '/api/food-entries') foodPosts += 1;
     return { ok: true, json: async () => ({}) };
-  });
+  }, labelFormFixture());
   await elements['#registerFoodButton'].dispatch('click');
   await evaluate("readFoodPhoto({ size: 120, type: 'image/jpeg' })");
-  assert.doesNotMatch(elements['#foodDescription'].value, /Valores de etiqueta leídos por OCR/);
-  assert.equal(elements['#foodDescription'].value, 'Calories 100 kcal\nProtein 5 g\nCarbohydrates 10 g\nTotal fat 2 g');
+  assert.equal(elements['#foodDescription'].value, '');
+  const form = elements['#foodLabelForm'];
+  const fields = form.elements;
+  assert.equal(fields.basis.value, '');
+  assert.equal(fields.proteinG.value, '5');
+  fields.food.value = 'Yogur';
+  fields.grams.value = '150';
+  fields.basis.value = '100';
+  assert.equal(evaluate('labelServing()[1]'), 7.5);
+  fields.basis.value = 'portion';
+  fields.portion.value = '50';
+  assert.equal(evaluate('labelServing()[1]'), 15);
+  fields.basis.value = 'package';
+  fields.unit.value = 'units';
+  fields.grams.value = '0.5';
+  assert.equal(evaluate('labelServing()[1]'), 2.5);
+  fields.unit.value = 'g';
+  fields.grams.value = '150';
+  fields.portion.value = '300';
+  form.dispatch('submit');
+  assert.match(elements['#foodDescription'].value, /envase de 300 g.*150 g.*2\.5 g proteínas/);
   assert.equal(foodPosts, 0);
 });
 
@@ -408,7 +442,7 @@ test('una lectura OCR pendiente conserva el borrador al intentar corregir otra c
   let finish;
   const { elements, evaluate } = loadFlow('', async url => url === '/api/food-ocr'
     ? new Promise(resolve => { finish = resolve; })
-    : { ok: true, json: async () => ({}) });
+    : { ok: true, json: async () => ({}) }, labelFormFixture());
   await elements['#registerFoodButton'].dispatch('click');
   const reading = evaluate("readFoodPhoto({size: 120, type: 'image/jpeg'})");
   elements['#foodChatMessages'].querySelector = () => null;
@@ -417,7 +451,51 @@ test('una lectura OCR pendiente conserva el borrador al intentar corregir otra c
   assert.equal(evaluate('foodTargetEntryId'), null);
   finish({ ok: true, json: async () => ({ text: 'Proteína 5 g' }) });
   await reading;
-  assert.equal(elements['#foodDescription'].value, 'Proteína 5 g');
+  assert.equal(elements['#foodDescription'].value, '');
+  assert.equal(elements['#foodLabelForm'].elements.proteinG.value, '5');
+});
+
+test('cierre semanal separa días registrados, evaluables y pesajes insuficientes', () => {
+  const { evaluate } = loadFlow();
+  const text = evaluate("weeklyReviewText({ loggedDays: 5, weeklyProtein: { evaluated: 4, met: 3 } }, { measurements: 1 }, '2026-12-01', '2026-12-07')");
+  assert.match(text, /5 de 7 días/);
+  assert.match(text, /3 de 4 días evaluables/);
+  assert.match(text, /1 pesaje; faltan mediciones/);
+});
+
+test('cierre semanal distingue estados y abre el día seleccionado en el diario', () => {
+  const days = [
+    { date: '2026-12-01', state: 'met', protein: 130, goal: 120 },
+    { date: '2026-12-02', state: 'below', protein: 90, goal: 120, estimated: true },
+    { date: '2026-12-03', state: 'no_goal' },
+    { date: '2026-12-04', state: 'incomplete' },
+    { date: '2026-12-05', state: 'pending' },
+    { date: '2026-12-06', state: 'none' },
+    { date: '2026-12-07', state: 'none' },
+  ];
+  const container = new Element();
+  const { evaluate, destinations } = loadFlow('', undefined, { elements: { '#weeklyReviewDays': container } });
+  evaluate(`renderWeeklyDays(${JSON.stringify(days)})`);
+  assert.equal(container.children.length, 7);
+  assert.match(container.children[1].attributes['aria-label'], /contiene macros estimados/);
+  container.children[0].dispatch('click');
+  const url = new URL(destinations.at(-1));
+  assert.equal(url.searchParams.get('date'), '2026-12-01');
+  assert.equal(url.searchParams.get('view'), 'today');
+});
+
+test('la evolución de pliegues compara sitios solo entre fechas distintas', async () => {
+  const container = new Element();
+  container.closest = () => new Element();
+  const { evaluate } = loadFlow('', undefined, { elements: { '#progressPlicometricsMetrics': container, '#progressPlicometricsCaption': new Element() } });
+  evaluate(`plicometricProgressCache = { key: '7:2026-12-07', savedAt: Date.now(), records: [
+    {fecha:'2026-12-01', tricepsMm:12, abdominalMm:20},
+    {fecha:'2026-12-01', tricepsMm:13, abdominalMm:21},
+    {fecha:'2026-12-06', tricepsMm:14, abdominalMm:22}
+  ]}`);
+  await evaluate("loadPlicometricProgress(7, '2026-12-07', progressLoadId)");
+  assert.match(container.children.find(card => card.children[0].textContent === 'Tríceps').children[1].textContent, /2 mm/);
+  assert.match(container.children.find(card => card.children[0].textContent === 'Abdominal').children[1].textContent, /Una fecha/);
 });
 
 test('food modal can reopen during analysis without resubmitting the request', async () => {

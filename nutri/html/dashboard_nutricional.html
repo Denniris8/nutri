@@ -96,11 +96,16 @@
       <section class="panel panel-pad progress-range">
         <label for="rangeSelect">Periodo de análisis</label>
         <select id="rangeSelect" name="periodo">
-          <option value="7">7 días</option>
+          <option value="7" selected>7 días · cierre semanal</option>
           <option value="14">14 días</option>
-          <option value="30" selected>30 días</option>
+          <option value="30">30 días</option>
         </select>
         <p id="progressRangeCaption" role="status" aria-live="polite"></p>
+        <section id="weeklyReview" aria-labelledby="weeklyReviewTitle">
+          <h2 id="weeklyReviewTitle">Cierre semanal</h2>
+          <p id="weeklyReviewText" role="status">Cargando los últimos siete días…</p>
+          <div id="weeklyReviewDays" class="weekly-review-days" role="group" aria-label="Días del periodo semanal"></div>
+        </section>
       </section>
       <section class="panel panel-pad progress-nutrition" aria-labelledby="progressNutritionTitle" aria-busy="true">
         <div class="section-head"><div><h2 id="progressNutritionTitle">Nutrición</h2><p id="progressNutritionCaption">Promedios de días con macros completos; se muestra la cobertura.</p></div></div>
@@ -111,6 +116,10 @@
       <section class="panel panel-pad progress-biometrics" aria-labelledby="progressBiometricsTitle" aria-busy="true">
         <div class="section-head"><div><h2 id="progressBiometricsTitle">Tendencia biométrica</h2><p id="progressBiometricsCaption">Hasta cinco mediciones del periodo elegido; cada métrica conserva su unidad y fuente.</p></div></div>
         <div id="progressBiometricsCharts" class="biometric-trend-grid" role="status" aria-live="polite">Cargando registros biométricos…</div>
+      </section>
+      <section class="panel panel-pad progress-plicometrics" aria-labelledby="progressPlicometricsTitle" aria-busy="true">
+        <div class="section-head"><div><h2 id="progressPlicometricsTitle">Evolución de pliegues</h2><p id="progressPlicometricsCaption">Cambios por sitio entre mediciones disponibles.</p></div></div>
+        <div id="progressPlicometricsMetrics" class="progress-nutrition-metrics" role="status" aria-live="polite">Cargando pliegues…</div>
       </section>
       <section class="panel panel-pad progress-period-summary" aria-labelledby="progressSummaryTitle" aria-busy="true">
         <div class="section-head"><div><h2 id="progressSummaryTitle">Resumen del periodo</h2><p>Comparación con el periodo anterior de igual duración.</p></div></div>
@@ -432,9 +441,11 @@
     <details class="more-form-body" id="foodLabelPanel"><summary>Registrar desde una etiqueta</summary>
       <form id="foodLabelForm">
         <label>Alimento <input name="food" maxlength="150" required></label>
-        <label>La etiqueta indica valores <select name="basis"><option value="100">por 100 g</option><option value="portion">por porción</option></select></label>
-        <label hidden>Gramos por porción <input name="portion" type="number" min="0.001" step="0.001" disabled></label>
-        <label>Gramos consumidos <input name="grams" type="number" min="0.001" max="9999999.999" step="0.001" required></label>
+        <pre id="labelOcrText" hidden aria-label="Texto de la foto"></pre>
+        <label>La etiqueta indica valores <select name="basis" required><option value="">Confirma la base de la etiqueta…</option><option value="100">por 100 g</option><option value="portion">por porción</option><option value="package">por envase</option></select></label>
+        <label hidden><span id="labelBaseWeight">Gramos por porción</span> <input name="portion" type="number" min="0.001" step="0.001" disabled></label>
+        <label>Cantidad consumida <input name="grams" type="number" min="0.001" max="9999999.999" step="0.001" required></label>
+        <label>Unidad consumida <select name="unit"><option value="g">Gramos</option><option value="units" disabled>Porciones o envases (admite fracciones)</option></select></label>
         <label>Energía (kcal) <input name="energyKcal" type="number" min="0" step="any" required></label>
         <label>Proteína (g) <input name="proteinG" type="number" min="0" step="any" required></label>
         <label>Carbohidratos (g) <input name="carbohydrateG" type="number" min="0" step="any" required></label>

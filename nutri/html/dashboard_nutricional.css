@@ -197,6 +197,14 @@ button, select, input, summary, a { -webkit-tap-highlight-color: transparent; }
 .biometric-trend-values { display: grid; gap: 3px; margin-top: 6px !important; }
 .progress-biometrics { min-width: 0; }
 .progress-quality-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
+.weekly-review-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 12px; }
+.weekly-review-day { min-width: 0; padding: 8px 4px; border: 1px solid var(--line); border-radius: var(--shape-sm); background: var(--md-sys-color-surface-container-low); color: var(--md-sys-color-on-surface); font: inherit; font-size: 11px; }
+.weekly-review-day strong, .weekly-review-day span { display: block; overflow-wrap: anywhere; }
+.weekly-review-day[data-state="met"] { border-color: var(--protein); }
+.weekly-review-day[data-state="below"] { border-color: var(--accent); }
+.weekly-review-day[data-state="none"], .weekly-review-day[data-state="pending"], .weekly-review-day[data-state="incomplete"], .weekly-review-day[data-state="no_goal"] { color: var(--muted); }
+.progress-weight-timeline { stroke: var(--accent); stroke-width: 2; }
+@media (max-width: 480px) { .weekly-review-days { gap: 3px; } .weekly-review-day { padding-inline: 2px; font-size: 10px; } }
 .progress-correlation, .progress-activity, .progress-quality { min-width: 0; }
 .more-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .more-action { display: flex; min-height: 72px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 12px 16px; color: var(--text); text-align: left; cursor: pointer; }
@@ -501,6 +509,7 @@ details:not([open]) > .collapsible-summary::after { transform: rotate(-90deg); }
 .food-chat-messages { display: grid; gap: 10px; padding: 2px; }
 .food-composer-scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 #foodLabelForm label[hidden] { display: none; }
+#labelOcrText { max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #foodHistoryResults { display: grid; gap: 6px; }
 .food-chat-preview { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--md-sys-color-outline-variant); border-radius: 10px; background: var(--md-sys-color-surface-container); }
 .food-preview-row { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 0.7fr) auto auto; align-items: center; gap: 8px; }

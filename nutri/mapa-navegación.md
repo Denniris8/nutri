@@ -77,6 +77,10 @@ Comidas: el compositor se puede ocultar y reanudar durante el análisis. Desde u
 
 Desde «Registrar comida» se pueden convertir los valores de una etiqueta en un mensaje revisable o buscar platos propios por ingrediente y descripción (`GET /api/food-entries?buscar=...`). Los resultados abren el mismo formulario de repetición con totales de la copia. La vista previa del chat permite enviar varios cambios junto con la aclaración escrita; al ocultarla, el botón de entrada indica el estado de la conversación.
 
+La foto abre «Registrar desde una etiqueta» con el texto OCR de referencia y macros editables. Se confirma la base (100 g, porción o envase) y el consumo en gramos o fracciones antes de añadir los totales al mensaje. En Progreso, el periodo de 7 días muestra el cierre semanal hasta la fecha seleccionada: cobertura de comidas, días con proteína comparable a la meta vigente en esa fecha y pesajes manuales/BIA.
+
+Progreso muestra siete días con estados por registro y permite abrir el diario en la fecha elegida. Sus comparaciones nutricionales requieren cobertura suficiente y pareja; distinguen «ingesta registrada» de un día confirmado como completo. Las tendencias biométricas usan fechas reales en el eje horizontal. Los pliegues muestran diferencias por sitio solo entre fechas distintas, sin estimar porcentaje de grasa. Las fechas de inicio de vigencias de plan marcan los cambios de metas en el periodo.
+
 El selector de día usa el historial del navegador para actualizar comidas, pasos y entrenamientos sin reiniciar el dashboard; conserva la navegación de página para sesiones diarias activas. «Planes creados» consulta los planes al desplegarse. Las alertas visibles se marcan mediante `POST /api/notifications/read` con IDs limitados a la cuenta autenticada.
 
 - `comportamiento-sesion-comidas.md`: contrato e instrucciones del agente para comidas.
