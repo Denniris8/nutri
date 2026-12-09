@@ -69,7 +69,7 @@ function loadFlow(search = '', fetchOverride, options = {}) {
     'editMedicationsStatus', 'editMedicationsDetailsLabel', 'editMedicationsDetails', 'editDeviceModeManual', 'editDeviceModeGarmin',
     'editGarminUsername', 'editGarminPassword', 'editGarminCredentialsSection', 'editGarminCredentialsNote', 'editVerifyGarminButton', 'editUnlinkGarminButton',
     'daySelect', 'previousDayButton', 'nextDayButton', 'registerFoodButton', 'foodButtonLoading', 'registerFoodDialog', 'registerFoodForm',
-    'foodEntryDate', 'foodEntryFeedback', 'foodLoading', 'foodLoadingText', 'foodChatThread', 'foodChatMessages', 'foodDescriptionLabel', 'foodDescription', 'saveFoodButton', 'takeFoodPhotoButton', 'foodPhotoInput',
+    'foodEntryDate', 'foodEntryFeedback', 'foodLoading', 'foodLoadingText', 'foodChatThread', 'foodChatMessages', 'foodDescriptionLabel', 'foodDescription', 'saveFoodButton', 'takeFoodPhotoButton',
     'appNoticeDialog', 'appNoticeText', 'foodButtonLoading', 'editUnitSystem',
     'chefDialog', 'chefForm', 'chefChatMessages', 'chefMessage', 'chefSendButton', 'chefLoading', 'chefFeedback', 'chefButton',
   ];
@@ -357,25 +357,23 @@ test('Register food opens a More-style description form with weighing guidance a
   assert.match(html, /id="foodDescription"[\s\S]*required/);
   assert.doesNotMatch(html, /foodEntryTrace|foodEntryResult/);
   assert.match(html, /id="saveFoodButton"[^>]*>Guardar</);
-  assert.match(html, /id="foodPhotoInput"[^>]*accept="image\/jpeg,image\/png,image\/webp,image\/tiff"[^>]*capture="environment"/);
   assert.match(html, /id="takeFoodPhotoButton"[^>]*aria-label="Tomar foto de etiqueta"/);
+  assert.doesNotMatch(html, /uploadFoodPhotoButton|foodPhotoInput/);
   assert.match(html, /<dialog id="foodCameraDialog"/);
   assert.match(html, /id="foodCameraVideo"[^>]*playsinline/);
   assert.doesNotMatch(html, /foodClarificationForm|foodClarificationQuestion|Enviar aclaración/);
 });
 
 test('photo OCR text enters the food composer without auto-submitting it', async () => {
-  const file = { size: 120, type: 'image/jpeg' };
   let foodPosts = 0;
-  const { elements } = loadFlow('', async (url) => {
+  const { elements, evaluate } = loadFlow('', async (url) => {
     if (url === '/api/food-ocr') return { ok: true, json: async () => ({ text: '| Calories | 100 kcal | Sodium | 80 mg |\nProtein 5 g\nCarbohydrates 10 g\nTotal fat 2 g' }) };
     if (url === '/api/food-entries') foodPosts += 1;
     return { ok: true, json: async () => ({}) };
   });
   await elements['#registerFoodButton'].dispatch('click');
-  elements['#foodPhotoInput'].files = [file];
-  await elements['#foodPhotoInput'].dispatch('change');
-  assert.match(elements['#foodDescription'].value, /usa únicamente calorías\/energía, proteínas, carbohidratos y grasas/);
+  await evaluate("readFoodPhoto({ size: 120, type: 'image/jpeg' })");
+  assert.doesNotMatch(elements['#foodDescription'].value, /Valores de etiqueta leídos por OCR/);
   assert.match(elements['#foodDescription'].value, /Proteína 5 g/);
   assert.match(elements['#foodDescription'].value, /Calories 100 kcal/);
   assert.doesNotMatch(elements['#foodDescription'].value, /Sodio/);

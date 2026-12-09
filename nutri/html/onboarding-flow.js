@@ -2243,8 +2243,7 @@ async function readFoodPhoto(photo) {
     if (!response.ok) throw new Error(result.error || 'No se pudo leer la foto.');
     const recognizedText = typeof result.text === 'string' ? foodMacroLines(result.text) : '';
     if (!recognizedText) throw new Error('No se reconocieron claramente calorías, proteínas, carbohidratos o grasas en la etiqueta.');
-    const ocrMessage = `Valores de etiqueta leídos por OCR (solo calorías/energía, proteínas, carbohidratos y grasas):\n${recognizedText}`;
-    const combined = [description.value.trim(), ocrMessage].filter(Boolean).join('\n\n');
+    const combined = [description.value.trim(), recognizedText].filter(Boolean).join('\n\n');
     if (combined.length > 5000) throw new Error('El texto reconocido excede el límite del chat; escribe solo los valores de macros.');
     description.value = combined;
     feedback.textContent = 'Revisa el texto reconocido y envíalo al chat para continuar.';
@@ -2259,12 +2258,6 @@ async function readFoodPhoto(photo) {
     saveButton.disabled = !foodSessionReady || foodPending;
   }
 }
-document.querySelector('#foodPhotoInput')?.addEventListener('change', async (event) => {
-  const input = event.currentTarget;
-  const photo = input.files?.[0];
-  input.value = '';
-  if (photo) await readFoodPhoto(photo);
-});
 
 function unlockFoodAudio() {
   try {

@@ -870,3 +870,7 @@
 - 2026-12-09 10:11 CST — Registrar comida: el botón abre la cámara trasera con vista previa, captura JPEG y detiene la cámara al cerrar; OCR y revisión de macros conservan el flujo existente. Pruebas actualizadas, no ejecutadas según AGENTS.md.
 - 2026-12-09 10:11 CST — OCR de etiquetas: la captura de cámara se reduce a un máximo de 1920 px y JPEG 80% antes de enviarse para evitar superar el límite de 10 MiB del proxy. No se ejecutaron pruebas.
 - 2026-12-09 10:31 CST — Preparación del commit solicitado: PATCH incrementado de 0.1.106 a 0.1.107.
+- 2026-12-09 10:46 CST — OCR de etiquetas: eliminado el encabezado explicativo añadido por Nutri; el chat recibe únicamente las líneas reconocidas de macros. Prueba actualizada, no ejecutada.
+- 2026-12-09 10:49 CST — Registro de comidas: añadido «Subir foto de etiqueta» junto a «Tomar foto», ambos alineados y conectados al mismo flujo OCR. Pruebas actualizadas, no ejecutadas.
+- 2026-12-09 10:52 CST — Registro de comidas: eliminado «Subir foto de etiqueta»; se conserva únicamente el botón «Tomar foto» y su flujo OCR. Prueba adaptada, no ejecutada.
+- 2026-12-09 10:53 CST — Preparación del commit solicitado: PATCH incrementado de 0.1.107 a 0.1.108.
