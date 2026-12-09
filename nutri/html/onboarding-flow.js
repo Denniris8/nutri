@@ -2842,6 +2842,80 @@ if (dashboardTabs.length) {
 let progressLoadId = 0;
 let plicometricProgressCache = null;
 let plicometricProgressRequest = null;
+let biometricOverviewRecords = [];
+let biometricOverviewPeriod = null;
+
+function renderBiometricOverview() {
+  const container = document.querySelector('#progressBiometricOverview');
+  const selector = document.querySelector('#progressBiometricMetric');
+  if (!container || !selector || !biometricOverviewPeriod) return;
+  const fields = [
+    ['weightKg', 'Peso', 'kg'], ['bmi', 'IMC', 'kg/m²'], ['bodyFatPct', 'Grasa corporal', '%'],
+    ['musclePct', 'Músculo esquelético', '%'], ['restingMetabolismKcal', 'Metabolismo basal', 'kcal/día'],
+    ['visceralFat', 'Grasa visceral', 'nivel'], ['bodyAge', 'Edad corporal', 'años'],
+  ];
+  const [key, label, unit] = fields.find(([field]) => field === selector.value) || fields[0];
+  const format = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
+  const points = biometricOverviewRecords.filter(record => record[key] != null && record[key] !== '' && (key !== 'weightKg' || record.source !== 'mifflin'))
+    .map(record => ({ date: String(record.measuredAt || '').slice(0, 10), value: Number(record[key]), source: record.source === 'bia' ? 'BIA' : record.source === 'mifflin' ? 'estimado Mifflin' : 'manual' }))
+    .filter(point => point.date >= biometricOverviewPeriod.start && point.date <= biometricOverviewPeriod.end && Number.isFinite(point.value))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  container.replaceChildren();
+  if (!points.length) {
+    container.textContent = `Sin registros de ${label.toLowerCase()} del ${biometricOverviewPeriod.start} al ${biometricOverviewPeriod.end}.`;
+    return;
+  }
+  const chart = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  chart.setAttribute('viewBox', '0 0 640 240');
+  chart.setAttribute('class', 'biometric-overview-chart');
+  chart.setAttribute('role', 'img');
+  chart.setAttribute('aria-label', `Evolución de ${label}: ${points.length} registros entre ${biometricOverviewPeriod.start} y ${biometricOverviewPeriod.end}, en ${unit}.`);
+  const values = points.map(point => point.value);
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  const padding = Math.max((high - low) * 0.15, Math.abs(high || low) * 0.02, 0.1);
+  const min = low - padding;
+  const max = high + padding;
+  const left = 62, right = 620, top = 24, bottom = 184;
+  const startTime = Date.parse(`${biometricOverviewPeriod.start}T00:00:00Z`);
+  const endTime = Date.parse(`${biometricOverviewPeriod.end}T00:00:00Z`);
+  const x = point => left + (Date.parse(`${point.date}T00:00:00Z`) - startTime) / Math.max(endTime - startTime, 1) * (right - left);
+  const y = value => bottom - (value - min) / (max - min) * (bottom - top);
+  const line = (x1, y1, x2, y2, className = 'axis') => {
+    const element = document.createElementNS(chart.namespaceURI, 'line');
+    element.setAttribute('x1', x1); element.setAttribute('y1', y1);
+    element.setAttribute('x2', x2); element.setAttribute('y2', y2);
+    element.setAttribute('class', className);
+    chart.append(element);
+  };
+  for (const fraction of [0, 0.5, 1]) {
+    const value = min + (max - min) * fraction;
+    const yy = y(value);
+    line(left, yy, right, yy);
+    const tick = document.createElementNS(chart.namespaceURI, 'text');
+    tick.setAttribute('x', left - 8); tick.setAttribute('y', yy + 4);
+    tick.setAttribute('text-anchor', 'end'); tick.textContent = format.format(value);
+    chart.append(tick);
+  }
+  for (let index = 1; index < points.length; index++) line(x(points[index - 1]), y(points[index - 1].value), x(points[index]), y(points[index].value), 'trend');
+  for (const point of points) {
+    const circle = document.createElementNS(chart.namespaceURI, 'circle');
+    circle.setAttribute('cx', x(point)); circle.setAttribute('cy', y(point.value)); circle.setAttribute('r', '5');
+    circle.setAttribute('aria-label', `${point.date}: ${format.format(point.value)} ${unit}, ${point.source}`);
+    chart.append(circle);
+  }
+  for (const point of [...new Map([points[0], points[Math.floor((points.length - 1) / 2)], points.at(-1)].map(point => [point.date, point])).values()]) {
+    const tick = document.createElementNS(chart.namespaceURI, 'text');
+    tick.setAttribute('x', x(point)); tick.setAttribute('y', bottom + 24);
+    tick.setAttribute('text-anchor', 'middle'); tick.textContent = point.date.slice(5);
+    chart.append(tick);
+  }
+  const caption = document.createElement('p');
+  caption.className = 'biometric-overview-caption';
+  caption.textContent = `${label} · ${points.length} registros · ${points[0].date}: ${format.format(points[0].value)} ${unit} → ${points.at(-1).date}: ${format.format(points.at(-1).value)} ${unit}. Cada punto conserva su procedencia (manual, BIA o estimación cuando aplica).`;
+  container.append(chart, caption);
+}
+
 async function loadBiometricTrends(days, end) {
   const container = document.querySelector('#progressBiometricsCharts');
   const panel = container?.closest('.progress-biometrics');
@@ -2877,6 +2951,11 @@ async function loadBiometricTrends(days, end) {
       records = await biometricTrendsRequest.promise;
     }
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
+    biometricOverviewRecords = records;
+    biometricOverviewPeriod = { start, end };
+    const selector = document.querySelector('#progressBiometricMetric');
+    if (selector) selector.onchange = renderBiometricOverview;
+    renderBiometricOverview();
     const periodRecords = records.filter((record) => {
       const date = String(record.measuredAt || '').slice(0, 10);
       return date >= start && date <= end;
@@ -2963,6 +3042,8 @@ async function loadBiometricTrends(days, end) {
   } catch {
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
     container.textContent = 'No se pudieron cargar los registros biométricos.';
+    const overview = document.querySelector('#progressBiometricOverview');
+    if (overview) overview.textContent = 'No se pudo cargar la gráfica biométrica.';
     notifyApp('No se pudieron cargar las tendencias biométricas.', 'error');
   } finally {
     if (loadId === biometricTrendsLoadId) panel?.setAttribute('aria-busy', 'false');

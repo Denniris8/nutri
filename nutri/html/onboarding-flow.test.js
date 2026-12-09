@@ -330,7 +330,7 @@ test('dashboard has responsive calendar and More exposes editable forms and acco
   assert.match(css, /grid-template-columns:\s*repeat\(3, minmax\(0, 1fr\)\)/);
   assert.match(css, /\.more-actions\s*\{\s*grid-template-columns:\s*1fr;/);
   assert.match(html, /id="accountHeightCm"/);
-  for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics', 'progressAdherence', 'progressTrainingConsistency', 'weeklyReviewDays', 'progressPlicometricsMetrics']) assert.match(html, new RegExp(`id="${id}"`));
+  for (const id of ['progressCorrelationMetrics', 'progressActivityMetrics', 'progressActivityChart', 'progressQualityMetrics', 'progressAdherence', 'progressTrainingConsistency', 'weeklyReviewDays', 'progressPlicometricsMetrics', 'progressBiometricMetric', 'progressBiometricOverview']) assert.match(html, new RegExp(`id="${id}"`));
   assert.match(html, /7 días · cierre semanal/);
   assert.match(html, /id="progressBiometricsCharts"/);
   assert.match(html, /id="progressRangeCaption"/);
@@ -746,6 +746,30 @@ test('tendencias conserva cada métrica y distingue el peso observado de la TMB 
   assert.doesNotMatch(details.Peso, /2026-11-16/);
   assert.match(details['Grasa corporal'], /2026-11-10: 22 % \(BIA\)/);
   assert.match(details['Metabolismo basal'], /estimación Mifflin/);
+});
+
+test('gráfica biométrica traza todos los puntos en fechas reales y cambia de métrica', async () => {
+  const records = [
+    { measuredAt: '2026-11-10', source: 'bia', weightKg: 72, bodyFatPct: 24 },
+    { measuredAt: '2026-11-13', source: 'manual', weightKg: 71.5, bodyFatPct: 23.5 },
+    { measuredAt: '2026-11-16', source: 'bia', weightKg: 71, bodyFatPct: 23 },
+  ];
+  const flow = loadFlow('', async () => ({ ok: true, json: async () => ({ records }) }), { intl: Intl });
+  flow.elements['#progressBiometricsCharts'] = new Element();
+  flow.elements['#progressBiometricsCaption'] = new Element();
+  const overview = new Element();
+  const selector = new Element();
+  selector.value = 'weightKg';
+  flow.elements['#progressBiometricOverview'] = overview;
+  flow.elements['#progressBiometricMetric'] = selector;
+  flow.evaluate('document.createElementNS = document.createElement');
+  await flow.evaluate("loadBiometricTrends(7, '2026-11-16')");
+  assert.match(overview.children[0].attributes['aria-label'], /3 registros/);
+  assert.equal(overview.children[0].children.filter(child => child.attributes['aria-label']?.includes('manual') || child.attributes['aria-label']?.includes('BIA')).length, 3);
+  selector.value = 'bodyFatPct';
+  selector.onchange();
+  assert.match(overview.children[0].attributes['aria-label'], /Grasa corporal/);
+  assert.match(overview.children[1].textContent, /23 %/);
 });
 
 test('training retry keeps its payload and backup on conflict without polling analysis', async () => {
