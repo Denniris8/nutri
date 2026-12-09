@@ -2157,17 +2157,63 @@ function foodMacroLines(text) {
   return [...new Set(result)].join('\n');
 }
 
-document.querySelector('#takeFoodPhotoButton')?.addEventListener('click', () => {
+let foodCameraStream;
+function closeFoodCamera() {
+  foodCameraStream?.getTracks().forEach(track => track.stop());
+  foodCameraStream = null;
+  document.querySelector('#foodCameraVideo').srcObject = null;
+  document.querySelector('#foodCameraDialog').close();
+}
+document.querySelector('#takeFoodPhotoButton')?.addEventListener('click', async () => {
   if (!foodSessionReady || foodPending || foodPhotoPending) {
     notifyApp('Espera a que el borrador de comida esté listo para leer una foto.', 'info');
     return;
   }
-  document.querySelector('#foodPhotoInput')?.click();
+  if (foodCameraStream) return;
+  const button = document.querySelector('#takeFoodPhotoButton');
+  button.disabled = true;
+  const dialog = document.querySelector('#foodCameraDialog');
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error('Este navegador no permite acceder a la cámara.');
+    foodCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    document.querySelector('#foodCameraVideo').srcObject = foodCameraStream;
+    document.querySelector('#captureFoodPhoto').disabled = false;
+    document.querySelector('#foodCameraFeedback').textContent = 'Encuadra la etiqueta y toma la foto.';
+    dialog.showModal();
+  } catch (error) {
+    foodCameraStream?.getTracks().forEach(track => track.stop());
+    foodCameraStream = null;
+    button.disabled = false;
+    notifyApp(error.name === 'NotAllowedError' ? 'Permite el acceso a la cámara para tomar la foto.' : error.message || 'No se pudo abrir la cámara.', 'error');
+  }
 });
-document.querySelector('#foodPhotoInput')?.addEventListener('change', async (event) => {
-  const input = event.currentTarget;
-  const photo = input.files?.[0];
-  input.value = '';
+document.querySelector('#closeFoodCamera')?.addEventListener('click', closeFoodCamera);
+document.querySelector('#cancelFoodCamera')?.addEventListener('click', closeFoodCamera);
+document.querySelector('#foodCameraDialog')?.addEventListener('close', () => {
+  foodCameraStream?.getTracks().forEach(track => track.stop());
+  foodCameraStream = null;
+  document.querySelector('#foodCameraVideo').srcObject = null;
+  document.querySelector('#captureFoodPhoto').disabled = true;
+  document.querySelector('#takeFoodPhotoButton').disabled = false;
+});
+document.querySelector('#captureFoodPhoto')?.addEventListener('click', () => {
+  const video = document.querySelector('#foodCameraVideo');
+  const canvas = document.createElement('canvas');
+  if (!video.videoWidth || !video.videoHeight) {
+    notifyApp('La cámara todavía no está lista. Inténtalo de nuevo.', 'error');
+    return;
+  }
+  const scale = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
+  canvas.width = Math.round(video.videoWidth * scale);
+  canvas.height = Math.round(video.videoHeight * scale);
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  canvas.toBlob(async (photo) => {
+    closeFoodCamera();
+    if (photo) await readFoodPhoto(new File([photo], 'etiqueta.jpg', { type: 'image/jpeg' }));
+    else notifyApp('No se pudo capturar la foto.', 'error');
+  }, 'image/jpeg', 0.8);
+});
+async function readFoodPhoto(photo) {
   if (!photo) return;
   if (photo.size > 10 * 1024 * 1024) {
     notifyApp('La foto supera el límite de 10 MB.', 'error');
@@ -2212,6 +2258,12 @@ document.querySelector('#foodPhotoInput')?.addEventListener('change', async (eve
     button.disabled = false;
     saveButton.disabled = !foodSessionReady || foodPending;
   }
+}
+document.querySelector('#foodPhotoInput')?.addEventListener('change', async (event) => {
+  const input = event.currentTarget;
+  const photo = input.files?.[0];
+  input.value = '';
+  if (photo) await readFoodPhoto(photo);
 });
 
 function unlockFoodAudio() {

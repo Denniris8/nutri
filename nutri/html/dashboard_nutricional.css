@@ -520,6 +520,9 @@ details:not([open]) > .collapsible-summary::after { transform: rotate(-90deg); }
 #foodDescription { box-sizing: border-box; height: 96px; min-height: 96px; border-radius: 0; line-height: 1.35; resize: vertical; }
 .food-photo-button { display: inline-flex; align-items: center; gap: 8px; margin: 6px 0; }
 .food-photo-button svg { width: 18px; height: 18px; }
+.food-camera-body { display: grid; gap: 10px; }
+#foodCameraVideo { display: block; width: 100%; max-height: min(60vh, 540px); aspect-ratio: 4 / 3; object-fit: contain; background: #111; }
+#foodCameraFeedback { margin: 0; color: var(--muted); font-size: 13px; }
 #trainingDescription, #trainingPlanGoals { box-sizing: border-box; height: 56px; min-height: 56px; border-radius: 0; line-height: 1.25; }
 .food-session-error { color: var(--bad); font-weight: 600; }
 .food-chat-message[data-role="assistant"] { justify-self: start; }

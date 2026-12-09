@@ -481,6 +481,21 @@
     </form>
   </dialog>
 
+  <dialog id="foodCameraDialog" class="more-form-dialog food-camera-dialog" aria-labelledby="foodCameraTitle">
+    <header class="more-form-header">
+      <h2 id="foodCameraTitle">Tomar foto de etiqueta</h2>
+      <button id="closeFoodCamera" class="icon-close" type="button" aria-label="Cerrar cámara">×</button>
+    </header>
+    <div class="food-camera-body">
+      <video id="foodCameraVideo" autoplay playsinline muted aria-label="Vista previa de la cámara"></video>
+      <p id="foodCameraFeedback" role="status" aria-live="polite">Permite el acceso a la cámara para encuadrar la etiqueta.</p>
+      <div class="action-plan-dialog-actions">
+        <button id="captureFoodPhoto" type="button" disabled>Tomar foto</button>
+        <button id="cancelFoodCamera" type="button" class="button-muted">Cancelar</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="chefDialog" class="more-form-dialog" aria-labelledby="chefDialogTitle">
     <header class="more-form-header">
       <div><h2 id="chefDialogTitle">Chef</h2></div>

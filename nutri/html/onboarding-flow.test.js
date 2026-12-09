@@ -359,6 +359,8 @@ test('Register food opens a More-style description form with weighing guidance a
   assert.match(html, /id="saveFoodButton"[^>]*>Guardar</);
   assert.match(html, /id="foodPhotoInput"[^>]*accept="image\/jpeg,image\/png,image\/webp,image\/tiff"[^>]*capture="environment"/);
   assert.match(html, /id="takeFoodPhotoButton"[^>]*aria-label="Tomar foto de etiqueta"/);
+  assert.match(html, /<dialog id="foodCameraDialog"/);
+  assert.match(html, /id="foodCameraVideo"[^>]*playsinline/);
   assert.doesNotMatch(html, /foodClarificationForm|foodClarificationQuestion|Enviar aclaración/);
 });
 
@@ -371,8 +373,6 @@ test('photo OCR text enters the food composer without auto-submitting it', async
     return { ok: true, json: async () => ({}) };
   });
   await elements['#registerFoodButton'].dispatch('click');
-  elements['#takeFoodPhotoButton'].dispatch('click');
-  assert.equal(elements['#foodPhotoInput'].clicked, true);
   elements['#foodPhotoInput'].files = [file];
   await elements['#foodPhotoInput'].dispatch('change');
   assert.match(elements['#foodDescription'].value, /usa únicamente calorías\/energía, proteínas, carbohidratos y grasas/);
