@@ -2843,12 +2843,11 @@ let progressLoadId = 0;
 let plicometricProgressCache = null;
 let plicometricProgressRequest = null;
 let biometricOverviewRecords = [];
-let biometricOverviewPeriod = null;
 
 function renderBiometricOverview() {
   const container = document.querySelector('#progressBiometricOverview');
   const selector = document.querySelector('#progressBiometricMetric');
-  if (!container || !selector || !biometricOverviewPeriod) return;
+  if (!container || !selector) return;
   const fields = [
     ['weightKg', 'Peso', 'kg'], ['bmi', 'IMC', 'kg/m²'], ['bodyFatPct', 'Grasa corporal', '%'],
     ['musclePct', 'Músculo esquelético', '%'], ['restingMetabolismKcal', 'Metabolismo basal', 'kcal/día'],
@@ -2858,18 +2857,18 @@ function renderBiometricOverview() {
   const format = new Intl.NumberFormat('es-MX', { maximumFractionDigits: 1 });
   const points = biometricOverviewRecords.filter(record => record[key] != null && record[key] !== '' && (key !== 'weightKg' || record.source !== 'mifflin'))
     .map(record => ({ date: String(record.measuredAt || '').slice(0, 10), value: Number(record[key]), source: record.source === 'bia' ? 'BIA' : record.source === 'mifflin' ? 'estimado Mifflin' : 'manual' }))
-    .filter(point => point.date >= biometricOverviewPeriod.start && point.date <= biometricOverviewPeriod.end && Number.isFinite(point.value))
+    .filter(point => /^\d{4}-\d{2}-\d{2}$/.test(point.date) && Number.isFinite(point.value))
     .sort((a, b) => a.date.localeCompare(b.date));
   container.replaceChildren();
   if (!points.length) {
-    container.textContent = `Sin registros de ${label.toLowerCase()} del ${biometricOverviewPeriod.start} al ${biometricOverviewPeriod.end}.`;
+    container.textContent = `Sin registros históricos de ${label.toLowerCase()}.`;
     return;
   }
   const chart = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   chart.setAttribute('viewBox', '0 0 640 240');
   chart.setAttribute('class', 'biometric-overview-chart');
   chart.setAttribute('role', 'img');
-  chart.setAttribute('aria-label', `Evolución de ${label}: ${points.length} registros entre ${biometricOverviewPeriod.start} y ${biometricOverviewPeriod.end}, en ${unit}.`);
+  chart.setAttribute('aria-label', `Evolución histórica de ${label}: ${points.length} registros entre ${points[0].date} y ${points.at(-1).date}, en ${unit}.`);
   const values = points.map(point => point.value);
   const low = Math.min(...values);
   const high = Math.max(...values);
@@ -2877,8 +2876,8 @@ function renderBiometricOverview() {
   const min = low - padding;
   const max = high + padding;
   const left = 62, right = 620, top = 24, bottom = 184;
-  const startTime = Date.parse(`${biometricOverviewPeriod.start}T00:00:00Z`);
-  const endTime = Date.parse(`${biometricOverviewPeriod.end}T00:00:00Z`);
+  const startTime = Date.parse(`${points[0].date}T00:00:00Z`);
+  const endTime = Date.parse(`${points.at(-1).date}T00:00:00Z`);
   const x = point => left + (Date.parse(`${point.date}T00:00:00Z`) - startTime) / Math.max(endTime - startTime, 1) * (right - left);
   const y = value => bottom - (value - min) / (max - min) * (bottom - top);
   const line = (x1, y1, x2, y2, className = 'axis') => {
@@ -2922,7 +2921,7 @@ async function loadBiometricTrends(days, end) {
   if (!container) return;
   const loadId = ++biometricTrendsLoadId;
   const revision = progressCacheRevision;
-  const cacheKey = `${days}:${end}`;
+  const cacheKey = 'all';
   if (biometricTrendsRequest && biometricTrendsRequest.key !== cacheKey) {
     biometricTrendsRequest.controller.abort();
     biometricTrendsRequest = null;
@@ -2937,7 +2936,7 @@ async function loadBiometricTrends(days, end) {
     if (!records) {
       if (!biometricTrendsRequest) {
         const controller = new AbortController();
-        const promise = fetch(`/api/biometrics?desde=${encodeURIComponent(start)}&hasta=${encodeURIComponent(end)}`, { credentials: 'same-origin', signal: controller.signal })
+        const promise = fetch('/api/biometrics?all=1', { credentials: 'same-origin', signal: controller.signal })
           .then(async (response) => {
             if (!response.ok) throw new Error();
             const data = await response.json();
@@ -2952,7 +2951,6 @@ async function loadBiometricTrends(days, end) {
     }
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
     biometricOverviewRecords = records;
-    biometricOverviewPeriod = { start, end };
     const selector = document.querySelector('#progressBiometricMetric');
     if (selector) selector.onchange = renderBiometricOverview;
     renderBiometricOverview();
@@ -3038,7 +3036,7 @@ async function loadBiometricTrends(days, end) {
       container.append(card);
     }
     if (!container.childElementCount) container.textContent = 'Aún no hay mediciones biométricas disponibles.';
-    document.querySelector('#progressBiometricsCaption').textContent = `Mostrando hasta 5 registros por métrica y los ${weights.length} pesajes observados del ${start} al ${end}; la posición horizontal refleja fechas reales. El promedio móvil usa 3 lecturas observadas y no interpola faltantes.`;
+    document.querySelector('#progressBiometricsCaption').textContent = `La gráfica principal abarca ${biometricOverviewRecords.length} registros históricos. Las tarjetas muestran hasta 5 mediciones por métrica y ${weights.length} pesajes del ${start} al ${end}; usan fechas reales y no interpolan faltantes.`;
   } catch {
     if (loadId !== biometricTrendsLoadId || revision !== progressCacheRevision) return;
     container.textContent = 'No se pudieron cargar los registros biométricos.';

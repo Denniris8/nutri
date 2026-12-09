@@ -262,6 +262,13 @@ test('biometric range query validates dates and reads only the selected period',
   await assert.rejects(readBiometrics({ userId: 27, start: '2026-02-30', end: '2026-03-01', dbQuery: async () => '[]' }), /invalid_biometric_range/);
 });
 
+test('biometric all-history query is not capped or restricted to a date range', async () => {
+  let query = '';
+  await readBiometrics({ userId: 27, all: true, dbQuery: async sql => { query = sql; return '[]'; } });
+  assert.match(query, /FROM registros_biometricos WHERE usuario_id=27/);
+  assert.doesNotMatch(query, /medido_en>=|LIMIT 100/);
+});
+
 test('HTML uses content hashes and only matching asset versions receive immutable caching', async () => {
   await withServer(async () => { throw new Error('unexpected_query'); }, async (base) => {
     const htmlResponse = await fetch(`${base}/login.html`);

@@ -693,8 +693,9 @@ COMMIT;`);
         const url = new URL(request.url, 'http://localhost');
         const start = url.searchParams.get('desde');
         const end = url.searchParams.get('hasta');
+        const all = url.searchParams.get('all') === '1';
         if ((start == null) !== (end == null)) { authError(response, 400, 'Periodo biométrico no válido.'); return; }
-        try { json(response, 200, { records: await readBiometrics({ userId: claims.sub, dbQuery, start, end }) }); }
+        try { json(response, 200, { records: await readBiometrics({ userId: claims.sub, dbQuery, start, end, all }) }); }
         catch (error) { if (error.message === 'invalid_biometric_range') { authError(response, 400, 'Periodo biométrico no válido.'); return; } authError(response, 503, 'No se pudieron cargar los registros.'); }
         return;
       }

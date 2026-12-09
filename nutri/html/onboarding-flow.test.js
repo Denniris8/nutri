@@ -697,7 +697,7 @@ test('daily steps stay independent but abort older requests and ignore late resu
   assert.equal(flow.elements['#dailyStepsCount'].textContent, '200');
 });
 
-test('biometric trends share requests, cache briefly, invalidate on writes and ignore old periods', async () => {
+test('biometric history shares requests, caches all periods, invalidates on writes and ignores stale renders', async () => {
   const pending = [];
   const flow = loadFlow('', async (url, options = {}) => url.startsWith('/api/biometrics?')
     ? new Promise((resolve) => pending.push({ resolve, signal: options.signal }))
@@ -718,13 +718,12 @@ test('biometric trends share requests, cache briefly, invalidate on writes and i
   const invalidated = flow.evaluate("loadBiometricTrends(7, '2026-11-16')");
   assert.equal(pending.length, 2);
   const latest = flow.evaluate("loadBiometricTrends(7, '2026-11-17')");
-  assert.equal(pending[1].signal.aborted, true);
-  pending[2].resolve({ ok: true, json: async () => ({ records: [] }) });
-  await latest;
-  const caption = flow.elements['#progressBiometricsCaption'].textContent;
+  assert.equal(pending.length, 2, 'el cambio de periodo reutiliza el historial completo');
+  assert.equal(pending[1].signal.aborted, false);
   pending[1].resolve({ ok: true, json: async () => ({ records: [] }) });
+  await latest;
   await invalidated;
-  assert.equal(flow.elements['#progressBiometricsCaption'].textContent, caption);
+  const caption = flow.elements['#progressBiometricsCaption'].textContent;
   assert.match(caption, /2026-11-17/);
   assert.equal(panel.attributes['aria-busy'], 'false');
 });
@@ -750,6 +749,7 @@ test('tendencias conserva cada métrica y distingue el peso observado de la TMB 
 
 test('gráfica biométrica traza todos los puntos en fechas reales y cambia de métrica', async () => {
   const records = [
+    { measuredAt: '2024-06-01', source: 'manual', weightKg: 75, bodyFatPct: null },
     { measuredAt: '2026-11-10', source: 'bia', weightKg: 72, bodyFatPct: 24 },
     { measuredAt: '2026-11-13', source: 'manual', weightKg: 71.5, bodyFatPct: 23.5 },
     { measuredAt: '2026-11-16', source: 'bia', weightKg: 71, bodyFatPct: 23 },
@@ -764,8 +764,9 @@ test('gráfica biométrica traza todos los puntos en fechas reales y cambia de m
   flow.elements['#progressBiometricMetric'] = selector;
   flow.evaluate('document.createElementNS = document.createElement');
   await flow.evaluate("loadBiometricTrends(7, '2026-11-16')");
-  assert.match(overview.children[0].attributes['aria-label'], /3 registros/);
-  assert.equal(overview.children[0].children.filter(child => child.attributes['aria-label']?.includes('manual') || child.attributes['aria-label']?.includes('BIA')).length, 3);
+  assert.match(overview.children[0].attributes['aria-label'], /4 registros/);
+  assert.match(overview.children[0].attributes['aria-label'], /2024-06-01/);
+  assert.equal(overview.children[0].children.filter(child => child.attributes['aria-label']?.includes('manual') || child.attributes['aria-label']?.includes('BIA')).length, 4);
   selector.value = 'bodyFatPct';
   selector.onchange();
   assert.match(overview.children[0].attributes['aria-label'], /Grasa corporal/);

@@ -883,3 +883,5 @@
 - 2026-12-09 14:43 CST — PATCH incrementado de 0.1.109 a 0.1.110 para el commit solicitado.
 - 2026-12-09 14:50 CST — Progreso: añadida gráfica biométrica principal con selector de métrica, puntos de todos los registros del periodo, eje por fecha real, escala propia por unidad y procedencia en cada punto. Prueba de regresión agregada; no ejecutada.
 - 2026-12-09 14:57 CST — PATCH incrementado de 0.1.110 a 0.1.111 para confirmar y publicar la gráfica biométrica.
+- 2026-12-09 15:02 CST — Gráfica biométrica principal desacoplada del rango del selector y configurada para consultar todo el historial sin el límite predeterminado de 100 registros; las tarjetas inferiores conservan el periodo elegido. Pruebas actualizadas, no ejecutadas.
+- 2026-12-09 15:04 CST — PATCH incrementado de 0.1.111 a 0.1.112 para confirmar y publicar la gráfica con historial completo.
