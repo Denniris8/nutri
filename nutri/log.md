@@ -865,3 +865,5 @@
 - 2026-12-08 11:30 CST — `pull` ahora detecta cambios en OCRia, construye y recrea `nutri-OCRia-1` cuando falta, se detuvo, cambió su imagen o configuración; si no cambió, asegura que esté iniciado.
 - 2026-12-08 11:37 CST — OCRia: el CLI instalado por LiteParse no reconoce `lit models`; la descarga de pesos ahora usa la API Python documentada `models.pull("ocria-nano")`. Build no ejecutado.
 - 2026-12-08 11:38 CST — Preparación del commit de corrección de descarga del modelo OCRia; versión PATCH incrementada de 0.1.104 a 0.1.105.
+- 2026-12-09 09:28 CST — OCRia: fijada LiteParse Python 2.23.1; la versión 2.8.0 no expone `liteparse.models`, necesario para descargar OCRia-nano-1. Build no ejecutado.
+- 2026-12-09 09:29 CST — Preparación del commit para corregir la dependencia de OCRia; PATCH incrementado de 0.1.105 a 0.1.106.

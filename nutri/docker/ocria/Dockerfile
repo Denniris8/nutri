@@ -7,7 +7,7 @@ ENV HOME=/home/ocria \
 
 RUN useradd --create-home --uid 10002 --shell /usr/sbin/nologin ocria \
     && mkdir -p /opt/ocria-models /app \
-    && pip install --no-cache-dir liteparse==2.8.0 \
+    && pip install --no-cache-dir liteparse==2.23.1 \
     && python -c "from liteparse import models; models.pull('ocria-nano')" \
     && chown -R ocria:ocria /opt/ocria-models /app
 
