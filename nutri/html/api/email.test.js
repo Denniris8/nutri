@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { sendPasswordRecoveryEmail, sendVerificationEmail } = require('./email.js');
+const { sendAccountEmail, sendPasswordRecoveryEmail, sendVerificationEmail } = require('./email.js');
 
 const env = {
   EMAILJS_SERVICE_ID: 'service_test',
@@ -41,6 +41,96 @@ test('password recovery email reuses the configured template with recovery copy 
     action_label: 'Restablecer contraseña',
     action_message: 'Usa este enlace para elegir una nueva contraseña. Vence en una hora.',
   });
+});
+
+test('account emails reject insecure or credential-bearing base URLs before sending', async () => {
+  for (const APP_BASE_URL of [
+    'http://attacker.example',
+    'https://user:secret@nutri.example',
+    'https://nutri.example?redirect=external',
+    'https://nutri.example#section',
+  ]) {
+    let fetchCalled = false;
+    await assert.rejects(
+      sendVerificationEmail('person@example.test', 'token_123', { ...env, APP_BASE_URL }, async () => {
+        fetchCalled = true;
+        return { ok: true };
+      }),
+      { code: 'EMAIL_NOT_CONFIGURED' },
+    );
+    assert.equal(fetchCalled, false);
+  }
+});
+
+test('account emails reject unknown purposes before sending', async () => {
+  let fetchCalled = false;
+  await assert.rejects(
+    sendAccountEmail('person@example.test', 'token_123', 'otro', env, async () => {
+      fetchCalled = true;
+      return { ok: true };
+    }),
+    { code: 'EMAIL_INVALID_PURPOSE' },
+  );
+  assert.equal(fetchCalled, false);
+});
+
+test('account emails reject empty tokens for both purposes before sending', async () => {
+  for (const purpose of ['verificacion', 'recuperacion']) {
+    let fetchCalled = false;
+    await assert.rejects(
+      sendAccountEmail('person@example.test', '  ', purpose, env, async () => {
+        fetchCalled = true;
+        return { ok: true };
+      }),
+      { code: 'EMAIL_INVALID_TOKEN' },
+    );
+    assert.equal(fetchCalled, false);
+  }
+});
+
+test('account emails reject empty or non-text recipients before sending', async () => {
+  for (const email of ['', '  ', null, 42]) {
+    let fetchCalled = false;
+    await assert.rejects(
+      sendVerificationEmail(email, 'token_123', env, async () => {
+        fetchCalled = true;
+        return { ok: true };
+      }),
+      { code: 'EMAIL_INVALID_RECIPIENT' },
+    );
+    assert.equal(fetchCalled, false);
+  }
+});
+
+test('account email requests use a 10-second timeout', async () => {
+  const originalTimeout = AbortSignal.timeout;
+  let timeoutMs;
+  AbortSignal.timeout = (milliseconds) => {
+    timeoutMs = milliseconds;
+    return new AbortController().signal;
+  };
+  try {
+    await sendVerificationEmail('person@example.test', 'token_123', env, async () => ({ ok: true }));
+  } finally {
+    AbortSignal.timeout = originalTimeout;
+  }
+  assert.equal(timeoutMs, 10000);
+});
+
+test('account email network failures use a sanitized error', async () => {
+  const networkError = new Error('secret token and provider details');
+  await assert.rejects(
+    sendVerificationEmail('person@example.test', 'token_123', env, async () => {
+      throw networkError;
+    }),
+    (error) => {
+      assert.equal(error.code, 'EMAILJS_UNAVAILABLE');
+      assert.equal(error.message, 'email_provider_unavailable');
+      assert.equal(error.cause, undefined);
+      assert.notEqual(error, networkError);
+      return true;
+    },
+  );
 });
 
 test('EmailJS rejection returns a sanitized error code', async () => {

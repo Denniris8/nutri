@@ -69,6 +69,26 @@ test('Chef rejects an empty message before opening an OpenCode session', async (
   assert.equal(called, false);
 });
 
+test('Chef accepts the message limit and rejects overlong or control-character input before OpenCode', async () => {
+  let configCalls = 0;
+  let openCodeCalls = 0;
+  const readConfig = async () => { configCalls += 1; return { model: null, agent: null, variant: null, requestTimeoutMs: 10000 }; };
+  const requestOpenCode = async (method, endpoint) => {
+    openCodeCalls += 1;
+    if (method === 'GET' && endpoint === '/session') return { status: 200, data: [] };
+    if (method === 'POST' && endpoint === '/session') return { status: 201, data: { id: 'ses_limitchef' } };
+    return { status: 200, data: { parts: [{ type: 'text', text: 'Respuesta.' }] } };
+  };
+  assert.equal(await sendChefMessage({ userId: '987664', message: 'x'.repeat(2000), nutritionContext: {}, readConfig, requestOpenCode }), 'Respuesta.');
+  const priorConfigCalls = configCalls;
+  const priorOpenCodeCalls = openCodeCalls;
+  for (const message of ['x'.repeat(2001), 'hola\u0001']) {
+    await assert.rejects(sendChefMessage({ userId: '987664', message, nutritionContext: {}, readConfig, requestOpenCode }), { status: 400 });
+  }
+  assert.equal(configCalls, priorConfigCalls);
+  assert.equal(openCodeCalls, priorOpenCodeCalls);
+});
+
 test('Chef cleanup discovers sessions without cache and only deletes the authenticated account in bounded batches', async () => {
   let active = 0;
   let peak = 0;

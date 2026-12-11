@@ -1,7 +1,27 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { encryptGarminCredentials } = require('./integration-credentials.js');
-const { readGarminEmail } = require('./preferences.js');
+const { readGarminEmail, savePreferences } = require('./preferences.js');
+
+test('invalid preference timezone is rejected before querying the database', async () => {
+  let queries = 0;
+  const response = {};
+  await savePreferences({
+    request: { headers: { 'x-client-timezone': 'Mars/Olympus' } },
+    response,
+    data: {
+      patronAlimentario: 'omnivoro', deviceMode: 'ninguno',
+      allergiesStatus: 'ninguna_conocida', medicationsStatus: 'ninguno',
+    },
+    userId: '27',
+    dbQuery: async () => { queries += 1; return ''; },
+    textSql: (value) => `'${value}'`,
+    json: (res, status, body) => { res.status = status; res.body = body; },
+    secret: 'test-jwt-secret-must-be-at-least-32-bytes',
+  });
+  assert.equal(response.status, 400);
+  assert.equal(queries, 0);
+});
 
 test('reads only the authenticated user Garmin email from encrypted credentials', async () => {
   const secret = 'test-jwt-secret-must-be-at-least-32-bytes';

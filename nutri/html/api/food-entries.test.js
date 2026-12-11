@@ -242,6 +242,21 @@ test('preview quantity edits scale saved portion macros and preserve source meta
   assert.equal(resultItem.sourceUrl, prior.sourceUrl);
 });
 
+test('preview quantity edits leave indistinguishable duplicate foods unchanged', () => {
+  const prior = {
+    sourceText: 'pollo', name: 'Pollo', quantityText: '100 g', quantityGrams: 100,
+    macroBasis: 'per_portion', macroStatus: 'estimado', macroSource: 'opencode_estimado',
+    macros: { energyKcal: 232, proteinG: 20, carbohydrateG: 20, fatG: 8 },
+  };
+  const items = [0, 1].map(() => ({ ...prior, macros: { ...prior.macros } }));
+  const original = items.map((item) => ({ ...item, macros: { ...item.macros } }));
+  applyPreviewQuantityEdits(items, [prior, { ...prior }], [{
+    originalName: 'Pollo', originalSourceText: 'pollo', originalQuantityText: '100 g',
+    name: 'Pollo', quantityText: '150 g',
+  }]);
+  assert.deepEqual(items, original);
+});
+
 test('per-100 g source products are never applied to foods measured by volume', () => {
   const product = { name: 'Leche', macroBasis: 'per_100g', macroStatus: 'estimado', macroSource: 'opencode_estimado', macros: { energyKcal: 50, proteinG: 3.3, carbohydrateG: 4.8, fatG: 2 } };
   const volume = { name: 'Leche', quantityGrams: null, quantityText: '250 ml', macroBasis: 'per_portion', macros: { energyKcal: 125, proteinG: 8, carbohydrateG: 12, fatG: 5 } };

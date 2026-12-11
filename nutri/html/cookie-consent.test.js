@@ -5,14 +5,17 @@ const vm = require('node:vm');
 
 const script = readFileSync(require.resolve('./cookie-consent.js'), 'utf8');
 
-function loadConsent(saved = null) {
+function loadConsent(saved = null, storageBlocked = false) {
   const notice = { hidden: true };
   const listeners = {};
   const acknowledge = { addEventListener: (name, callback) => { listeners[name] = callback; } };
   const writes = [];
   vm.runInNewContext(script, {
     document: { querySelector: (selector) => selector === '#cookieConsentNotice' ? notice : acknowledge },
-    localStorage: { getItem: () => saved, setItem: (...args) => writes.push(args) },
+    localStorage: {
+      getItem: () => { if (storageBlocked) throw new Error('blocked'); return saved; },
+      setItem: (...args) => { if (storageBlocked) throw new Error('blocked'); writes.push(args); },
+    },
   });
   return { notice, listeners, writes };
 }
@@ -27,6 +30,13 @@ test('cookie notice is dismissible and remembers acknowledgement', () => {
   listeners.click();
   assert.equal(notice.hidden, true);
   assert.deepEqual(writes, [['nutriCookieNoticeV1', '1']]);
+});
+
+test('cookie notice remains usable when local storage is blocked', () => {
+  const { notice, listeners } = loadConsent(null, true);
+  assert.equal(notice.hidden, false);
+  listeners.click();
+  assert.equal(notice.hidden, true);
 });
 
 test('cookie notice is present on every app page', () => {

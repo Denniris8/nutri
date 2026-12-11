@@ -38,3 +38,28 @@ test('offline asset cache never substitutes a different content version', async 
   assert.equal(await (await get('second')).text(), 'second');
   assert.equal((await get('missing')).type, 'error');
 });
+
+test('service worker ignores API, POST, and cross-origin requests', () => {
+  const listeners = {};
+  let fetchCalls = 0;
+  let cacheCalls = 0;
+  let respondWithCalls = 0;
+  const origin = 'https://nutri.example';
+  const context = vm.createContext({
+    self: { location: { origin }, addEventListener: (name, handler) => { listeners[name] = handler; } },
+    URL, Request, Response,
+    caches: { open: async () => { cacheCalls += 1; return {}; } },
+    fetch: async () => { fetchCalls += 1; return new Response('unexpected'); },
+  });
+  vm.runInContext(readFileSync(require.resolve('./service-worker.js'), 'utf8'), context);
+  for (const request of [
+    new Request(`${origin}/onboarding-flow.js`, { method: 'POST' }),
+    new Request(`${origin}/api/food-entries`),
+    new Request('https://other.example/onboarding-flow.js'),
+  ]) {
+    listeners.fetch({ request, respondWith: () => { respondWithCalls += 1; } });
+  }
+  assert.equal(respondWithCalls, 0);
+  assert.equal(fetchCalls, 0);
+  assert.equal(cacheCalls, 0);
+});

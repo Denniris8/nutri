@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
-const { notificationInsertSql, readNotifications, markVisibleNotificationsRead } = require('./notifications.js');
+const { notificationInsertSql, readNotifications, markNotificationRead, markVisibleNotificationsRead } = require('./notifications.js');
 
 const textSql = (value) => `CONVERT(0x${Buffer.from(value).toString('hex')} USING utf8mb4)`;
 
@@ -13,6 +13,16 @@ test('visible alerts use one scoped update and reject invalid ids before queryin
   assert.match(queries[0], /UPDATE notificaciones_usuario .*WHERE usuario_id=27 AND id IN \(1,2\);/);
   await assert.rejects(markVisibleNotificationsRead({ ...options, ids: ['1 OR 1=1'] }), { status: 400 });
   assert.equal(queries.length, 1);
+});
+
+test('individual alert read is scoped to its user and rejects invalid IDs without querying', async () => {
+  const queries = [];
+  const options = { userId: '27', notificationId: '88', dbQuery: async (sql) => { queries.push(sql); return '1'; } };
+  assert.equal(await markNotificationRead(options), true);
+  assert.match(queries[0], /WHERE id=88 AND usuario_id=27/);
+  assert.equal(await markNotificationRead({ ...options, dbQuery: async (sql) => { queries.push(sql); return '0'; } }), false);
+  assert.equal(await markNotificationRead({ ...options, notificationId: '0' }), false);
+  assert.equal(queries.length, 2);
 });
 
 test('notification list and full unread total share one read-only snapshot and connection', async () => {

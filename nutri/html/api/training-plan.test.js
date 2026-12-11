@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { deleteTrainingPlanSession, generateTrainingPlan, issueTrainingPlanDraft, readTrainingPlanDraft, refineTrainingPlan, parseTrainingPlanReply, readTrainingPlanPrompt } = require('./training-analysis.js');
+const { planDraftStore } = require('./plan-drafts.js');
 const disclosure = 'Las metas de calorías y carbohidratos se ajustan según los entrenamientos registrados para el día seleccionado.';
 const planPrompt = `presenta los macros; añade literalmente esta frase: “${disclosure}”`;
 const macroTable = '| Nutriente | Meta diaria de reposo |\n|---|---:|\n| Proteínas | 140 g |\n| Carbohidratos | 220 g |\n| Grasas | 65 g |\n| Calorías | 2000 kcal |';
@@ -48,6 +49,35 @@ test('training plan rejects an invalid user or empty goals before opening a sess
   await assert.rejects(generateTrainingPlan(input), { status: 400 });
   await assert.rejects(generateTrainingPlan({ ...input, userId: 'not-an-id', goals: 'Objetivo' }), { status: 400 });
   assert.equal(calls, 0);
+});
+
+test('a cancellation tombstone prevents a late plan generation from reopening the draft', async () => {
+  const runId = '123e4567-e89b-42d3-a456-426614174000';
+  let row = null;
+  const dbQuery = async (sql) => {
+    if (sql.includes("SELECT JSON_OBJECT('revision'")) {
+      return row ? JSON.stringify({ revision: row.revision, state: row.state, data: row.data, expiresAt: row.expiresAt }) : '';
+    }
+    if (sql.includes('INSERT INTO borradores_plan') && !row) {
+      row = { revision: 0, state: sql.includes("'cancelado'") ? 'cancelado' : 'generando', data: null, expiresAt: Date.now() + 60000 };
+    }
+    if (sql.includes("SET estado='cancelado'") && row) {
+      row.state = 'cancelado';
+      row.data = null;
+    }
+    if (sql.includes('UPDATE borradores_plan SET datos=') && row?.state === 'generando' && row.revision === 0) {
+      row = { ...row, revision: 1, state: 'abierto', data: { plan: 'tardío' } };
+      return '1';
+    }
+    if (sql.includes('UPDATE borradores_plan SET datos=')) return '0';
+    return '';
+  };
+  const draft = planDraftStore('27', runId, dbQuery, (value) => `'${value}'`);
+
+  await draft.cancel(0);
+  await assert.rejects(draft.begin(), { status: 409 });
+  await assert.rejects(draft.publish(0, { plan: 'tardío' }), { status: 409 });
+  assert.equal(row.state, 'cancelado');
 });
 
 test('training plan requires four numeric rest-day macro estimates', () => {

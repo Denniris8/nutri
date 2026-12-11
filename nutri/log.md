@@ -257,6 +257,33 @@
 - 2026-12-11 14:32 CST — Proxy OCR: añadida regresión para errores HTTP del upstream, que comprueba respuesta 502 segura y registro del estado upstream sin filtrar su cuerpo. No ejecutada por las reglas del proyecto.
 - 2026-12-11 14:34 CST — Proxy OCR: añadida regresión para la ruta de timeout, que comprueba 502 controlado y registro de código/nombre sin detalles crudos de excepción. No ejecutada por las reglas del proyecto.
 - 2026-12-11 14:36 CST — Proxy OCR: añadida regresión para JSON 200 de OCRia con `text` ausente, no textual o superior a 20 000 caracteres; verifica 502 y registro sin filtrar contenido OCR. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:40 CST — Proxy OCR: añadida regresión para exigir sesión autenticada y verificar HTTP 401 sin invocar OCRia. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:45 CST — Biometría: ampliada la regresión de notas para cubrir recorte, valores vacíos, tipo no textual y límite de 1000 caracteres. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:46 CST — Notificaciones: añadida cobertura de marcado individual leído, aislamiento por usuario y rechazo de ID inválido sin consulta. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:47 CST — Entrenamientos: añadida regresión que rechaza una hora local inexistente en America/New_York durante el cambio horario antes de persistir. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:48 CST — PWA: añadida regresión que confirma que métodos POST, rutas API y solicitudes externas no pasan por el service worker ni su caché. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:50 CST — Planes: añadida regresión para comprobar que una cancelación anticipada deja un tombstone que impide reactivar el borrador con una generación tardía. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:52 CST — Chef: añadida regresión para el límite de 2000 caracteres y el rechazo de controles C0 antes de contactar OpenCode. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:54 CST — Preferencias: añadida regresión que rechaza una zona horaria inválida sin consultar MySQL. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:56 CST — Perfil de cuenta: añadida regresión para rechazar estaturas fuera de rango antes de consultar MySQL. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:57 CST — Garmin: añadida regresión para rechazar correo o contraseña inválidos antes de devolver una prueba de credenciales. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:58 CST — Comidas: añadida regresión para que una edición de cantidad no modifique entradas indistinguibles cuando el alimento destino es ambiguo. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:00 CST — Correo: añadida regresión que rechaza URL base HTTP externa o con credenciales antes de llamar al proveedor. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:01 CST — Cookies: añadida regresión que mantiene el aviso visible y cerrable cuando localStorage no está disponible. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:02 CST — Errores: añadida regresión para excluir mensajes privados de excepciones y sanear códigos no válidos a HTTP_503. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:04 CST — Plicometría: añadida regresión que rechaza fechas de medición futuras antes de insertar registros. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:05 CST — Calendario: añadida regresión para priorizar la zona horaria persistida de la cuenta sobre el fallback del cliente. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:15 CST — Correo: `sendAccountEmail()` rechaza propósitos distintos de `verificacion` y `recuperacion` antes de configurar o invocar el proveedor; añadida regresión que comprueba rechazo y ausencia de llamada a fetch. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:17 CST — Correo: `sendAccountEmail()` rechaza tokens no textuales o vacíos antes del envío; añadida regresión para verificación y recuperación que comprueba que no se llama a `fetch`. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:19 CST — Correo: `sendAccountEmail()` rechaza destinatarios no textuales o vacíos antes de contactar EmailJS; la regresión comprueba ambos casos y cero llamadas a `fetch`. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:20 CST — Correo: `accountActionUrl()` rechaza `APP_BASE_URL` con query o fragmento; ampliada la regresión para comprobar rechazo antes del envío. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:22 CST — Correo: añadida regresión para fijar el timeout de 10 segundos de EmailJS mediante sustitución temporal determinista, sin esperar ni llamar a la red. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:23 CST — Correo: los rechazos de red/timeout de EmailJS se normalizan a `EMAILJS_UNAVAILABLE` sin conservar la excepción original; añadida regresión contra filtrado de detalles sensibles. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:28 CST — Plicometría: los fallos de persistencia se registran mediante el helper común con `trace_id`, sin filtrar detalles al cliente; añadida regresión. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:31 CST — Pruebas de plicometría: añadida regresión que conserva la respuesta segura si también falla el almacenamiento del diagnóstico. No ejecutada por las reglas del proyecto.
+- 2026-12-11 15:31 CST — Credenciales Garmin: añadidas pruebas de vinculación de prueba a cuenta/credenciales y detección de manipulación del ciphertext; actualizado el mapa de navegación. No ejecutadas por las reglas del proyecto.
+- 2026-12-11 15:33 CST — Accesibilidad: el aviso de cookies anuncia su aparición a tecnologías de asistencia mediante `role="status"` y `aria-live="polite"` en las cuatro páginas. No ejecutadas pruebas por las reglas del proyecto.
+- 2026-12-11 15:36 CST — Preparación del commit: VERSION incrementada de 0.1.114 a 0.1.115; el dashboard sigue leyendo la versión desde ese archivo. Las pruebas no se ejecutaron por las reglas del proyecto.
 - 2026-12-11 14:40 CST — Preparación del commit: VERSION incrementada de 0.1.113 a 0.1.114; el dashboard sigue leyendo la versión desde ese archivo. Las pruebas no se ejecutaron por las reglas del proyecto.
 - 2026-10-20 10:42 CST — Si falla la preparación de sesión de comidas, ahora se muestra el aviso solicitado en rojo y quedan deshabilitados el campo y el botón de envío; el envío también verifica que la sesión esté lista.
 - 2026-10-20 10:42 CST — Actualizado `./pull` para hacer fast-forward del repositorio hermano `garmin-connect-mcp` antes de recrear los contenedores; aclarada la regla operativa en `AGENTS.md`.

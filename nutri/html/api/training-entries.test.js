@@ -86,6 +86,26 @@ test('manual training registration rejects incomplete measurements before persis
   assert.equal(persisted, false);
 });
 
+test('manual training registration rejects a local time skipped by daylight-saving transition', async () => {
+  const response = {};
+  const queries = [];
+  await saveTrainingEntry({
+    response,
+    data: trainingRequest({ date: '2026-03-08', savedAt: '02:30' }),
+    userId: '27',
+    timezone: 'America/New_York',
+    textSql: (value) => `'${value}'`,
+    json: trainingJson,
+    dbQuery: async (sql) => {
+      queries.push(sql);
+      return sql.includes('SELECT zona_horaria') ? 'America/New_York' : '';
+    },
+  });
+  assert.equal(response.status, 400);
+  assert.match(response.body.error, /cambio de horario/);
+  assert.equal(queries.some((sql) => sql.includes('INSERT INTO registros_entrenamientos')), false);
+});
+
 test('manual training registration rejects a requestId reused for different saved data', async () => {
   const response = {};
   await saveTrainingEntry({

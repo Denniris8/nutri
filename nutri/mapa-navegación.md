@@ -34,8 +34,8 @@
 |---|---|---|
 | Perfil y datos de cuenta | `account-profile.js` | `server.test.js` |
 | Biométricos y TMB Mifflin | `biometrics.js`, `mifflin.js` | `server.test.js` |
-| Plicometría | `plicometrics.js` | `server.test.js` |
-| Preferencias y credenciales Garmin | `preferences.js`, `integration-credentials.js` | `preferences.test.js`, `server.test.js` |
+| Plicometría | `plicometrics.js` | `plicometrics.test.js`, `server.test.js` |
+| Preferencias y credenciales Garmin | `preferences.js`, `integration-credentials.js` | `preferences.test.js`, `integration-credentials.test.js`, `server.test.js` |
 | Verificación y sincronización Garmin | `garmin-verification.js`, `garmin-training-sync.js` | `server.test.js` |
 | Registro, validación, consulta y borradores de comidas | `food-entries.js` | `food-entries*.test.js`, `food-entry-flow.test.js`, `server.test.js` |
 | Conexión OpenCode, fuentes alimentarias y sesión de comidas | `opencode-food.js` | `server.test.js`, pruebas de flujo de comidas |

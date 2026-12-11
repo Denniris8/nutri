@@ -6,11 +6,12 @@ const test = require('node:test');
 const { beforeEach } = test;
 const { createServer, signJwt } = require('./server.js');
 const { readBiometrics, validateBiometric } = require('./api/biometrics.js');
-const { accountProfileSql } = require('./api/account-profile.js');
+const { accountProfileSql, saveAccountProfile } = require('./api/account-profile.js');
 const { ensureFoodOpenCodeSession, forgetFoodSessionCache, openCodeRequest, requestFoodDescription, getFoodSessionDefaults } = require('./api/opencode-food.js');
 
 beforeEach(() => forgetFoodSessionCache());
 const { saveFoodEntry } = require('./api/food-entries.js');
+const { verifyGarminAccount } = require('./api/garmin-verification.js');
 
 const demo = {
   name: 'Usuario de prueba', countryIso: 'MX', phone: '0000000000', email: 'User@Example.com',
@@ -200,6 +201,39 @@ test('account TMB value and provenance come from the same latest biometric row',
   assert.match(sql, /LEFT JOIN registros_biometricos b ON b.id=\(SELECT id/);
   assert.equal((sql.match(/ORDER BY medido_en DESC,id DESC LIMIT 1/g) || []).length, 1);
   assert.throws(() => accountProfileSql('27 OR 1=1'));
+});
+
+test('account profile rejects an out-of-range height before querying the database', async () => {
+  let queries = 0;
+  const response = {};
+  await saveAccountProfile({
+    response,
+    userId: '27',
+    data: { sex: 'masculino', heightCm: '79.99' },
+    dbQuery: async () => { queries += 1; return ''; },
+    textSql: (value) => `'${value}'`,
+    json: (res, status, body) => { res.status = status; res.body = body; },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(queries, 0);
+});
+
+test('Garmin verification rejects invalid credentials without returning a proof', async () => {
+  for (const data of [
+    { email: 'invalid-address', password: 'secret' },
+    { email: 'owner@example.com', password: '' },
+  ]) {
+    const response = {};
+    await verifyGarminAccount({
+      response,
+      data,
+      userId: '27',
+      secret: 'test-jwt-secret-must-be-at-least-32-bytes',
+      json: (res, status, body) => { res.status = status; res.body = body; },
+    });
+    assert.equal(response.status, 400);
+    assert.equal(Object.hasOwn(response.body, 'proof'), false);
+  }
 });
 
 test('progress activity uses account timezone across daylight-saving changes', async () => {
@@ -403,6 +437,22 @@ test('plicometer API validates and saves records for the authenticated account',
   });
 });
 
+test('plicometer API rejects a future measurement date before inserting', async () => {
+  const queries = [];
+  const futureDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  await withServer(async (sql) => {
+    queries.push(sql);
+    return sql.includes('SELECT s.usuario_id') ? '27' : '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await post(`${base}/api/plicometrics`, {
+      fecha: futureDate, tricepsMm: 10,
+    }, { Cookie: cookie });
+    assert.equal(response.status, 400);
+    assert.equal(queries.some((sql) => sql.includes('INSERT INTO registros_plicometro')), false);
+  });
+});
+
 test('food save rejects an invalid OpenCode response without exposing it to the page', async () => {
   const queries = [];
   let storedSession = '';
@@ -451,6 +501,24 @@ test('food save rejects an invalid OpenCode response without exposing it to the 
     },
   });
   assert.ok(queries.some((sql) => sql.includes('INSERT INTO registros_comidas')));
+});
+
+test('food OCR rejects unauthenticated requests without calling OCRia', async () => {
+  let upstreamCalls = 0;
+  await withServer(async () => '', async (base) => {
+    const response = await fetch(`${base}/api/food-ocr`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'image/jpeg' },
+      body: Buffer.from([0xff, 0xd8, 0xff, 0x00]),
+    });
+    assert.equal(response.status, 401);
+    assert.equal(upstreamCalls, 0);
+  }, {
+    fetchImpl: async () => {
+      upstreamCalls += 1;
+      return new Response(JSON.stringify({ text: 'unexpected' }), { status: 200 });
+    },
+  });
 });
 
 test('food OCR proxy requires the authenticated session and forwards only bounded image uploads', async () => {
@@ -1269,6 +1337,11 @@ test('biometric validation requires weight and keeps optional BIA fields source-
   const manual = validateBiometric({ source: 'manual', weightKg: '70.5' });
   assert.equal(manual.weight, '70.5');
   assert.equal(manual.bodyAge, null);
+  assert.equal(validateBiometric({ source: 'manual', weightKg: '70', notes: '  medida verificada  ' }).notes, 'medida verificada');
+  assert.equal(validateBiometric({ source: 'manual', weightKg: '70', notes: '' }).notes, '');
+  assert.equal(validateBiometric({ source: 'manual', weightKg: '70', notes: '   ' }).notes, '');
+  assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', notes: 'x'.repeat(1001) }));
+  assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', notes: 12 }));
   assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', bmi: '22' }));
   assert.throws(() => validateBiometric({ source: 'bia', weightKg: '10' }));
   assert.throws(() => validateBiometric({ source: 'manual', weightKg: [70] }));

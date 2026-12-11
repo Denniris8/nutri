@@ -36,7 +36,7 @@ async function readPlicometrics({ userId, dbQuery }) {
   return JSON.parse(result || '[]');
 }
 
-async function savePlicometric({ response, data, userId, dbQuery, json, textSql }) {
+async function savePlicometric({ response, data, userId, dbQuery, json, textSql, recordError }) {
   if (!/^\d+$/.test(String(userId))) { json(response, 400, { error: 'Cuenta no válida.' }); return; }
   let record;
   try { record = validatePlicometricInput(data); }
@@ -45,7 +45,10 @@ async function savePlicometric({ response, data, userId, dbQuery, json, textSql 
   try {
     await dbQuery(`INSERT INTO registros_plicometro(usuario_id,fecha,triceps_mm,biceps_mm,subescapular_mm,suprailiaco_mm,abdominal_mm,muslo_anterior_mm,pantorrilla_mm) VALUES (${userId},${textSql(record.fecha)},${values.join(',')});`);
     json(response, 201, { ok: true });
-  } catch { json(response, 503, { error: 'No se pudo guardar el registro de plicómetro.' }); }
+  } catch (error) {
+    try { await recordError?.(error); } catch {}
+    json(response, 503, { error: 'No se pudo guardar el registro de plicómetro.' });
+  }
 }
 
 module.exports = { readPlicometrics, savePlicometric, validatePlicometricInput };

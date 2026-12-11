@@ -19,3 +19,13 @@ test('calendar timezone reads only the account timezone and falls back when abse
   assert.equal(await readCalendarTimezone('27', async (sql) => { query = sql; return ''; }, 'UTC'), 'UTC');
   assert.match(query, /SELECT zona_horaria FROM preferencias_usuario WHERE usuario_id=27/);
 });
+
+test('saved account timezone takes precedence over the client fallback', async () => {
+  let query;
+  const timezone = await readCalendarTimezone('27', async (sql) => {
+    query = sql;
+    return 'America/Mexico_City';
+  }, 'UTC');
+  assert.equal(timezone, 'America/Mexico_City');
+  assert.match(query, /WHERE usuario_id=27/);
+});

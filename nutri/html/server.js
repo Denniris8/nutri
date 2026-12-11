@@ -721,7 +721,16 @@ COMMIT;`);
       let data;
       try { data = await bodyJson(request); }
       catch (error) { authError(response, error.status || 400, 'Datos no válidos.'); return; }
-      await savePlicometric({ response, data, userId: claims.sub, dbQuery, textSql, json });
+      const traceId = randomUUID();
+      await savePlicometric({
+        response, data, userId: claims.sub, dbQuery, textSql, json,
+        recordError: (error) => recordApplicationError({
+          dbQuery, textSql, userId: claims.sub, traceId, area: 'plicometrics',
+          event: 'save_failed', stage: 'database', action: 'POST /api/plicometrics',
+          method: 'POST', route: '/api/plicometrics', httpStatus: 503, error,
+          description: 'No se pudo guardar el registro de plicómetro.',
+        }),
+      });
       return;
     }
 
