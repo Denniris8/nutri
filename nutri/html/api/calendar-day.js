@@ -7,6 +7,7 @@ function nextDate(date) {
 }
 
 async function readCalendarTimezone(userId, dbQuery, fallbackTimezone) {
+  if (!/^[1-9]\d{0,19}$/.test(String(userId))) throw new Error('calendar_user_invalid');
   const timezone = await dbQuery(`SELECT zona_horaria FROM preferencias_usuario WHERE usuario_id=${userId} LIMIT 1;`);
   return timezone || fallbackTimezone;
 }

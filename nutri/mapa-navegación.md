@@ -46,7 +46,7 @@
 | Recuperación temporal de planes (24 h), propiedad y revisión | `html/api/plan-drafts.js`; `POST /api/training-plan/restore` en `server.js`; `draftStorage()` en `onboarding-flow.js` | `training-plan.test.js`, `server.test.js`, `onboarding-flow.test.js` |
 | Validación, guardado, activación y lectura de planes | `training-plans.js` | `training-plans.test.js`, `server.test.js` |
 | Fechas y zona horaria del calendario | `calendar-day.js` | `calendar-day.test.js` |
-| Notificaciones | `notifications.js` | `notifications.test.js`, `server.test.js` |
+| Notificaciones | `notifications.js` | `notifications.test.js`, `server.test.js`; la persistencia fallida de avisos de resultados se notifica en `onboarding-flow.js` (`onboarding-flow.test.js`) |
 | Eventos de progreso de análisis: lotes de hasta 20, hora UTC capturada por evento | `analysis-progress.js` | `analysis-progress.test.js` |
 | Registro de errores | `application-errors.js`; errores de OpenCode de comidas en `opencode-food.js` | `application-errors.test.js` |
 | Correo de verificación y recuperación | `email.js` | `email.test.js`, `server.test.js` |

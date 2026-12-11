@@ -69,6 +69,23 @@ test('cerrar un aviso cancela su autocierre antes de mostrar el siguiente', () =
   assert.equal(timers.size, 1);
 });
 
+test('error notices use assertive live announcements while informational notices stay polite', () => {
+  const { elements, evaluate } = loadFlow();
+  evaluate("notifyApp('Error', 'error')");
+  assert.equal(elements['#appNoticeText'].attributes.role, 'alert');
+  assert.equal(elements['#appNoticeText'].attributes['aria-live'], 'assertive');
+  evaluate("notifyApp('Guardado', 'success')");
+  assert.equal(elements['#appNoticeText'].attributes.role, 'status');
+  assert.equal(elements['#appNoticeText'].attributes['aria-live'], 'polite');
+});
+
+test('notification persistence failure shows an application notice', async () => {
+  const flow = loadFlow('', async () => ({ ok: false }));
+  await flow.evaluate("notifyResultIfHidden(null, 'comida', 'guardado', 'Comida guardada', 'Listo')");
+  assert.equal(flow.elements['#appNoticeText'].textContent, 'No se pudo guardar el aviso; revisa las notificaciones e inténtalo de nuevo.');
+  assert.equal(flow.elements['#appNoticeDialog'].dataset.kind, 'error');
+});
+
 function loadFlow(search = '', fetchOverride, options = {}) {
   const ids = [
     'loginForm', 'loginEmail', 'loginPassword', 'forgotPasswordButton', 'registerForm', 'errorMessage', 'cancelRegister',
@@ -76,7 +93,7 @@ function loadFlow(search = '', fetchOverride, options = {}) {
     'registerName', 'registerCountryCode', 'registerEmail', 'registerCelular', 'registerPassword', 'registerHeight',
     'confirmPassword', 'registerAge', 'registerSex', 'preferencesForm', 'dietPattern', 'formError',
     'cancelPreferences',
-    'deviceModeManual', 'deviceModeGarmin', 'integrationUsername', 'integrationPassword', 'integrationCredentialsSection', 'verifyGarminButton', 'integrationCredentialsNote', 'preferredFoods', 'avoidedFoods',
+    'deviceModeManual', 'deviceModeGarmin', 'garminUsername', 'garminPassword', 'integrationCredentialsSection', 'verifyGarminButton', 'integrationCredentialsNote', 'preferredFoods', 'avoidedFoods',
     'allergiesStatus', 'medicationsStatus', 'testDataNotice',
     'savePreferencesButton', 'continueButton', 'preferencesStep', 'preferencesTitle', 'preferencesIntro',
     'allergiesDetailsLabel', 'allergiesDetails', 'medicationsDetailsLabel', 'medicationsDetails',
@@ -280,11 +297,20 @@ test('edit forms load saved values and cancel returns to More without logout', a
   assert.equal(elements['#preferencesTitle'].textContent, 'Actualizar preferencias personales');
   assert.equal(elements['#cancelPreferences'].textContent, 'Cancelar');
   assert.equal(elements['#dietPattern'].value, 'vegano');
-  assert.equal(elements['#integrationUsername'].value, 'owner@example.com');
-  assert.equal(elements['#integrationPassword'].value, '');
+  assert.equal(elements['#garminUsername'].value, 'owner@example.com');
+  assert.equal(elements['#garminPassword'].value, '');
   await elements['#cancelPreferences'].dispatch('click');
   assert.equal(destinations.pop(), '/dashboard_nutricional.html?view=more');
   assert.equal(requests.some(([url]) => url === '/api/auth/logout'), false);
+});
+
+test('Garmin credential selectors match the dashboard fields', () => {
+  const html = readFileSync(require.resolve('./dashboard_nutricional.html'), 'utf8');
+  const flow = readFileSync(require.resolve('./onboarding-flow.js'), 'utf8');
+  for (const id of ['garminUsername', 'garminPassword']) {
+    assert.match(html, new RegExp(`id="${id}"`));
+    assert.ok(flow.includes(`#${id}`));
+  }
 });
 
 test('cancel on initial preferences revokes the session and returns to login', async () => {

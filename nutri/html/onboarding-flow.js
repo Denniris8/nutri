@@ -701,6 +701,7 @@ function notifyApp(message, kind = 'info') {
   const text = document.querySelector('#appNoticeText');
   text.textContent = message;
   text.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+  text.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
   appNoticeDialog.dataset.kind = kind;
   if (!appNoticeDialog.matches(':popover-open')) appNoticeDialog.showPopover();
   clearTimeout(appNoticeTimer);
@@ -711,12 +712,13 @@ const notificationStateLabels = { requiere_respuesta: 'Requiere respuesta', guar
 async function notifyResultIfHidden(dialog, category, state, title, message, referenceId = null) {
   if (dialog?.open && !document.hidden) return;
   try {
-    await fetch('/api/notifications', {
+    const response = await fetch('/api/notifications', {
       method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ category, state, title, message: String(message).slice(0, 2000), referenceId }),
     });
+    if (!response.ok) throw new Error();
     void refreshNotifications();
-  } catch {}
+  } catch { notifyApp('No se pudo guardar el aviso; revisa las notificaciones e inténtalo de nuevo.', 'error'); }
 }
 let notificationLoadId = 0;
 async function refreshNotifications() {
@@ -1048,8 +1050,8 @@ function showGarminCredentials() {
   if (garminCredentialsSection) garminCredentialsSection.hidden = !visible;
   if (garminVerifyButton) garminVerifyButton.hidden = !visible;
   if (!visible) {
-    const username = document.querySelector('#integrationUsername');
-    const password = document.querySelector('#integrationPassword');
+    const username = document.querySelector('#garminUsername');
+    const password = document.querySelector('#garminPassword');
     if (username && !garminExisting) username.value = '';
     if (password) password.value = '';
   }
@@ -1059,7 +1061,7 @@ manualDeviceOption?.addEventListener('change', () => {
   if (!garminExisting) { garminProof = ''; garminSaved = false; updateGarminButton(); }
   showGarminCredentials();
 });
-for (const field of ['#integrationUsername', '#integrationPassword']) {
+for (const field of ['#garminUsername', '#garminPassword']) {
   document.querySelector(field)?.addEventListener('input', () => {
     garminProof = '';
     garminSaved = false;
@@ -1071,8 +1073,8 @@ for (const field of ['#integrationUsername', '#integrationPassword']) {
 }
 showGarminCredentials();
 garminVerifyButton?.addEventListener('click', async () => {
-  const email = document.querySelector('#integrationUsername').value.trim();
-  const password = document.querySelector('#integrationPassword').value;
+  const email = document.querySelector('#garminUsername').value.trim();
+  const password = document.querySelector('#garminPassword').value;
   const note = document.querySelector('#integrationCredentialsNote');
   if (!email || !password) {
     note.textContent = 'Introduce correo y contraseña para probar la cuenta.';
@@ -1081,8 +1083,8 @@ garminVerifyButton?.addEventListener('click', async () => {
   }
   garminVerifyButton.disabled = true;
   garminVerifyButton.textContent = 'Probando cuenta…';
-  document.querySelector('#integrationUsername').disabled = true;
-  document.querySelector('#integrationPassword').disabled = true;
+  document.querySelector('#garminUsername').disabled = true;
+  document.querySelector('#garminPassword').disabled = true;
   garminDeviceOption.disabled = true;
   manualDeviceOption.disabled = true;
   garminProof = '';
@@ -1106,8 +1108,8 @@ garminVerifyButton?.addEventListener('click', async () => {
     note.textContent = error.message || 'No se pudo validar la cuenta Garmin.';
     notifyApp(note.textContent, 'error');
   } finally {
-    document.querySelector('#integrationUsername').disabled = false;
-    document.querySelector('#integrationPassword').disabled = false;
+    document.querySelector('#garminUsername').disabled = false;
+    document.querySelector('#garminPassword').disabled = false;
     garminDeviceOption.disabled = false;
     manualDeviceOption.disabled = false;
     if (!garminSaved) updateGarminButton();
@@ -1152,7 +1154,7 @@ if (preferencesForm && preferencesEditMode) {
     set('allergiesDetails', saved.allergiesDetails);
     set('medicationsStatus', saved.medicationsStatus);
     set('medicationsDetails', saved.medicationsDetails);
-    set('integrationUsername', saved.garminEmail);
+    set('garminUsername', saved.garminEmail);
     document.querySelector('#deviceModeManual').checked = saved.deviceMode === 'ninguno';
     document.querySelector('#deviceModeGarmin').checked = saved.deviceMode === 'garmin';
     garminExisting = saved.garminConnected === true;
@@ -1203,8 +1205,8 @@ preferencesForm?.addEventListener('submit', async (event) => {
         medicationsStatus: document.querySelector('#medicationsStatus').value,
         medicationsDetails: document.querySelector('#medicationsDetails').value,
         ...(garminDeviceOption.checked && garminProof ? {
-          garminEmail: document.querySelector('#integrationUsername').value.trim(),
-          garminPassword: document.querySelector('#integrationPassword').value,
+          garminEmail: document.querySelector('#garminUsername').value.trim(),
+          garminPassword: document.querySelector('#garminPassword').value,
           garminProof,
         } : garminDeviceOption.checked ? { garminCredentialsModified: garminChanged } : {}),
       }),

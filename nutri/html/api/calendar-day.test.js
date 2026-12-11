@@ -20,6 +20,12 @@ test('calendar timezone reads only the account timezone and falls back when abse
   assert.match(query, /SELECT zona_horaria FROM preferencias_usuario WHERE usuario_id=27/);
 });
 
+test('calendar timezone rejects invalid user IDs before querying', async () => {
+  let queried = false;
+  await assert.rejects(readCalendarTimezone('1 OR 1=1', async () => { queried = true; }, 'UTC'), /calendar_user_invalid/);
+  assert.equal(queried, false);
+});
+
 test('saved account timezone takes precedence over the client fallback', async () => {
   let query;
   const timezone = await readCalendarTimezone('27', async (sql) => {

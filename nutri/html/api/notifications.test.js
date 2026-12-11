@@ -22,6 +22,8 @@ test('individual alert read is scoped to its user and rejects invalid IDs withou
   assert.match(queries[0], /WHERE id=88 AND usuario_id=27/);
   assert.equal(await markNotificationRead({ ...options, dbQuery: async (sql) => { queries.push(sql); return '0'; } }), false);
   assert.equal(await markNotificationRead({ ...options, notificationId: '0' }), false);
+  assert.equal(await markNotificationRead({ ...options, userId: '0' }), false);
+  assert.equal(await markNotificationRead({ ...options, userId: '9'.repeat(21) }), false);
   assert.equal(queries.length, 2);
 });
 

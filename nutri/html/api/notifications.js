@@ -34,7 +34,7 @@ COMMIT;`)).split(/\r?\n/);
 }
 
 async function markNotificationRead({ userId, notificationId, dbQuery }) {
-  if (!/^\d+$/.test(String(userId)) || !/^[1-9]\d{0,19}$/.test(String(notificationId))) return false;
+  if (!/^[1-9]\d{0,19}$/.test(String(userId)) || !/^[1-9]\d{0,19}$/.test(String(notificationId))) return false;
   return Number((await dbQuery(`UPDATE notificaciones_usuario SET leida_en=COALESCE(leida_en,UTC_TIMESTAMP(3)) WHERE id=${notificationId} AND usuario_id=${userId}; SELECT COUNT(*) FROM notificaciones_usuario WHERE id=${notificationId} AND usuario_id=${userId};`)).split(/\s+/).at(-1)) === 1;
 }
 
