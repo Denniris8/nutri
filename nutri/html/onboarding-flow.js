@@ -842,7 +842,11 @@ function navigateWithNotice(message, url) {
   window.location.assign(url);
 }
 
-document.querySelector('#appNoticeClose')?.addEventListener('click', () => appNoticeDialog.hidePopover());
+document.querySelector('#appNoticeClose')?.addEventListener('click', () => {
+  clearTimeout(appNoticeTimer);
+  appNoticeTimer = undefined;
+  appNoticeDialog.hidePopover();
+});
 try {
   const pendingNotice = sessionStorage.getItem('nutriAppNotice');
   if (pendingNotice) { sessionStorage.removeItem('nutriAppNotice'); notifyApp(pendingNotice, pendingNotice === sessionExpiredMessage ? 'error' : 'success'); }
@@ -2127,6 +2131,7 @@ let foodOpenCodeSessionActive = false;
 let foodSessionGeneration = 0;
 let foodAudioContext;
 let foodPhotoPending = false;
+let foodPhotoController;
 function foodMacroLines(text) {
   const lines = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   const nutrient = /(?:calor(?:ies|[ií]as?)|kcal|energy|energ[ií]a|prote[ií]nas?|proteins?|carbohydrates?|carbohidratos?|total\s+carbs?|hidratos?\s+de\s+carbono|total\s+fat|grasas?\s+totales?|\bfat\b|grasas?)/i;
@@ -2231,6 +2236,8 @@ async function readFoodPhoto(photo) {
   const feedback = document.querySelector('#foodEntryFeedback');
   foodPhotoPending = true;
   const draftId = foodRequestId;
+  const controller = new AbortController();
+  foodPhotoController = controller;
   button.disabled = true;
   saveButton.disabled = true;
   feedback.textContent = 'Leyendo la etiqueta…';
@@ -2240,6 +2247,7 @@ async function readFoodPhoto(photo) {
       credentials: 'same-origin',
       headers: { 'Content-Type': photo.type },
       body: photo,
+      signal: controller.signal,
     });
     if (response.status === 413) throw new Error('La foto es demasiado grande para leerla. Intenta con una imagen más pequeña.');
     const result = await response.json().catch(() => ({}));
@@ -2280,13 +2288,17 @@ async function readFoodPhoto(photo) {
       : 'Indica cuántos gramos consumiste y confirma la base de la etiqueta que no se pudo reconocer.';
     notifyApp(feedback.textContent, 'info');
   } catch (error) {
+    if (error.name === 'AbortError') return;
     if (draftId !== foodRequestId) return;
     feedback.textContent = error.message || 'No se pudo leer la foto.';
     notifyApp(feedback.textContent, 'error');
   } finally {
-    foodPhotoPending = false;
-    button.disabled = false;
-    saveButton.disabled = !foodSessionReady || foodPending;
+    if (foodPhotoController === controller) {
+      foodPhotoController = null;
+      foodPhotoPending = false;
+      button.disabled = false;
+      saveButton.disabled = !foodSessionReady || foodPending;
+    }
   }
 }
 
@@ -2543,11 +2555,19 @@ async function openFoodComposer(trigger, correction = null) {
   }
 }
 function closeFoodDialog() { updateFoodButtonLabel(); foodDialog.close(); }
+function cancelFoodPhotoRead() {
+  if (!foodPhotoController) return;
+  const controller = foodPhotoController;
+  foodPhotoController = null;
+  foodPhotoPending = false;
+  controller.abort();
+}
 async function discardFoodDraft() {
   const description = document.querySelector('#foodDescription');
   const saveButton = document.querySelector('#saveFoodButton');
-  if (foodPending || foodPhotoPending || foodSessionPreparing || !foodSessionReady) { notifyApp('Espera a que el borrador esté disponible para descartarlo.', 'info'); return; }
+  if (foodPending || foodSessionPreparing || !foodSessionReady) { notifyApp('Espera a que el borrador esté disponible para descartarlo.', 'info'); return; }
   if (!await confirmFlowExit('Se eliminarán este borrador y su conversación. La comida original se conserva. ¿Descartar?')) return;
+  cancelFoodPhotoRead();
   const generation = ++foodSessionGeneration;
   foodSessionReady = false;
   foodSessionPreparing = true;

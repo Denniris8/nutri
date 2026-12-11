@@ -823,22 +823,36 @@ COMMIT;`);
             : image.subarray(0, 4).equals(Buffer.from([0x49, 0x49, 0x2a, 0])) || image.subarray(0, 4).equals(Buffer.from([0x4d, 0x4d, 0, 0x2a]));
       if (!signatureMatches) { authError(response, 415, 'El formato de la foto no coincide con su contenido.'); return; }
       const traceId = randomUUID();
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(new Error('ocr_timeout')), 120000);
+      timeout.unref?.();
+      let clientDisconnected = false;
+      const abortOnDisconnect = () => {
+        if (response.writableEnded) return;
+        clientDisconnected = true;
+        controller.abort();
+      };
+      response.once('close', abortOnDisconnect);
       try {
         const upstream = await fetchImpl(`${ocriaBaseUrl}/ocr`, {
           method: 'POST',
           headers: { 'Content-Type': contentType },
           body: image,
-          signal: AbortSignal.timeout(120000),
+          signal: controller.signal,
         });
         if (!upstream.ok) throw Object.assign(new Error('ocr_upstream_failed'), { upstreamHttpStatus: upstream.status });
         const result = await upstream.json();
         if (typeof result?.text !== 'string' || result.text.length > 20000) throw new Error('invalid_ocr_response');
         json(response, 200, { text: result.text });
       } catch (error) {
+        if (clientDisconnected) return;
         try {
           await recordApplicationError({ dbQuery, textSql, userId: claims.sub, traceId, area: 'food-ocr', event: 'ocr_failed', stage: 'recognition', action: 'POST /api/food-ocr', method: 'POST', route: '/api/food-ocr', httpStatus: 502, upstreamHttpStatus: error.upstreamHttpStatus, error, description: 'No se pudo leer la foto de la etiqueta.' });
         } catch { console.error(JSON.stringify({ area: 'food-ocr', event: 'error_log_failed', trace_id: traceId })); }
         authError(response, 502, 'No se pudo leer la foto. Inténtalo de nuevo.');
+      } finally {
+        clearTimeout(timeout);
+        response.off('close', abortOnDisconnect);
       }
       return;
     }

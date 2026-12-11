@@ -51,6 +51,24 @@ test('solo ofrece botones para aclaraciones con alternativas explícitas', () =>
   assert.deepEqual([...evaluate(`foodQuestionChoices('¿Cuántos gramos de arroz consumiste?')`)], []);
 });
 
+test('cerrar un aviso cancela su autocierre antes de mostrar el siguiente', () => {
+  const timers = new Map();
+  const cleared = [];
+  let nextTimer = 0;
+  const { elements, evaluate } = loadFlow('', undefined, {
+    setTimeout: (callback, ms) => { const id = ++nextTimer; timers.set(id, { callback, ms }); return id; },
+    clearTimeout: (id) => { cleared.push(id); timers.delete(id); },
+  });
+  evaluate("notifyApp('Primer aviso')");
+  const oldTimer = nextTimer;
+  elements['#appNoticeClose'].dispatch('click');
+  evaluate("notifyApp('Segundo aviso')");
+  assert.deepEqual(cleared, [oldTimer]);
+  assert.equal(elements['#appNoticeDialog'].open, true);
+  assert.equal(elements['#appNoticeText'].textContent, 'Segundo aviso');
+  assert.equal(timers.size, 1);
+});
+
 function loadFlow(search = '', fetchOverride, options = {}) {
   const ids = [
     'loginForm', 'loginEmail', 'loginPassword', 'forgotPasswordButton', 'registerForm', 'errorMessage', 'cancelRegister',
@@ -70,7 +88,7 @@ function loadFlow(search = '', fetchOverride, options = {}) {
     'editGarminUsername', 'editGarminPassword', 'editGarminCredentialsSection', 'editGarminCredentialsNote', 'editVerifyGarminButton', 'editUnlinkGarminButton',
     'daySelect', 'previousDayButton', 'nextDayButton', 'registerFoodButton', 'foodButtonLoading', 'registerFoodDialog', 'registerFoodForm',
     'foodEntryDate', 'foodEntryFeedback', 'foodLoading', 'foodLoadingText', 'foodChatThread', 'foodChatMessages', 'foodDescriptionLabel', 'foodDescription', 'saveFoodButton', 'takeFoodPhotoButton',
-    'appNoticeDialog', 'appNoticeText', 'foodButtonLoading', 'editUnitSystem',
+    'appNoticeDialog', 'appNoticeText', 'appNoticeClose', 'foodButtonLoading', 'editUnitSystem',
     'chefDialog', 'chefForm', 'chefChatMessages', 'chefMessage', 'chefSendButton', 'chefLoading', 'chefFeedback', 'chefButton',
   ];
   const elements = { ...Object.fromEntries([...ids, ...(options.ids || [])].map((id) => [`#${id}`, new Element()])), ...options.elements };
@@ -479,6 +497,29 @@ test('una lectura OCR pendiente conserva el borrador al intentar corregir otra c
   await reading;
   assert.equal(elements['#foodDescription'].value, '');
   assert.equal(elements['#foodLabelForm'].elements.proteinG.value, '5');
+});
+
+test('descartar un borrador aborta el OCR pendiente sin mostrar error', async () => {
+  let signal;
+  const { elements, evaluate } = loadFlow('', (url, options) => url === '/api/food-ocr'
+    ? new Promise((_resolve, reject) => {
+      signal = options.signal;
+      signal.addEventListener('abort', () => reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })), { once: true });
+    })
+    : Promise.resolve({ ok: true, json: async () => ({}) }), {
+    ...labelFormFixture(),
+    ids: ['recordDeleteConfirmDialog', 'recordDeleteConfirmMessage', 'recordDeleteConfirmTitle', 'acceptRecordDeleteConfirm'],
+  });
+  await elements['#registerFoodButton'].dispatch('click');
+  const reading = evaluate("readFoodPhoto({ size: 120, type: 'image/jpeg' })");
+  const discarding = evaluate('discardFoodDraft()');
+  await new Promise(setImmediate);
+  elements['#recordDeleteConfirmDialog'].returnValue = 'confirm';
+  elements['#recordDeleteConfirmDialog'].dispatch('close');
+  await Promise.all([reading, discarding]);
+  assert.equal(signal.aborted, true);
+  assert.equal(elements['#foodEntryFeedback'].textContent, 'Leyendo la etiqueta…');
+  assert.notEqual(elements['#appNoticeText'].textContent, 'Aborted');
 });
 
 test('cierre semanal separa días registrados, evaluables y pesajes insuficientes', () => {

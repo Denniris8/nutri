@@ -477,6 +477,125 @@ test('food OCR proxy requires the authenticated session and forwards only bounde
   assert.deepEqual(forwarded.options.body, image);
 });
 
+test('food OCR returns a safe 502 and records failed upstream responses without leaking their body', async () => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+  const queries = [];
+  await withServer(async (sql) => {
+    queries.push(sql);
+    return sql.includes('SELECT s.usuario_id') ? '27' : '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await fetch(`${base}/api/food-ocr`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: base, 'Content-Type': 'image/jpeg' },
+      body: image,
+    });
+    assert.equal(response.status, 502);
+    const body = await response.text();
+    assert.match(body, /No se pudo leer la foto/);
+    assert.doesNotMatch(body, /upstream private details/);
+  }, {
+    fetchImpl: async () => new Response('upstream private details', { status: 503 }),
+  });
+  const errorInsert = queries.find((sql) => sql.includes('INSERT INTO errores_aplicacion'));
+  assert.match(errorInsert, /food-ocr/);
+  assert.match(errorInsert, /ocr_failed/);
+  assert.match(errorInsert, /503/);
+  assert.doesNotMatch(errorInsert, /upstream private details/);
+});
+
+test('food OCR handles upstream timeouts without exposing raw exception details', async () => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+  const queries = [];
+  await withServer(async (sql) => {
+    queries.push(sql);
+    return sql.includes('SELECT s.usuario_id') ? '27' : '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await fetch(`${base}/api/food-ocr`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: base, 'Content-Type': 'image/jpeg' },
+      body: image,
+    });
+    assert.equal(response.status, 502);
+    const body = await response.text();
+    assert.match(body, /No se pudo leer la foto/);
+    assert.doesNotMatch(body, /private timeout details/);
+  }, {
+    fetchImpl: async () => { throw Object.assign(new Error('private timeout details'), { name: 'TimeoutError', code: 'ETIMEDOUT' }); },
+  });
+  const errorInsert = queries.find((sql) => sql.includes('INSERT INTO errores_aplicacion'));
+  assert.match(errorInsert, /ETIMEDOUT/);
+  assert.match(errorInsert, /TimeoutError/);
+  assert.doesNotMatch(errorInsert, /private timeout details/);
+});
+
+test('food OCR rejects malformed or oversized successful upstream payloads safely', async () => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+  const queries = [];
+  const upstreamBodies = [
+    JSON.stringify({ detail: 'private upstream response' }),
+    JSON.stringify({ text: 123 }),
+    JSON.stringify({ text: `private OCR text ${'x'.repeat(20001)}` }),
+  ];
+  let upstreamIndex = 0;
+  await withServer(async (sql) => {
+    queries.push(sql);
+    return sql.includes('SELECT s.usuario_id') ? '27' : '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    for (const upstreamBody of upstreamBodies) {
+      const response = await fetch(`${base}/api/food-ocr`, {
+        method: 'POST',
+        headers: { Cookie: cookie, Origin: base, 'Content-Type': 'image/jpeg' },
+        body: image,
+      });
+      assert.equal(response.status, 502);
+      const body = await response.text();
+      assert.match(body, /No se pudo leer la foto/);
+      assert.doesNotMatch(body, /private upstream response|private OCR text/);
+    }
+  }, {
+    fetchImpl: async () => new Response(upstreamBodies[upstreamIndex++], { status: 200 }),
+  });
+  const errorInserts = queries.filter((sql) => sql.includes('INSERT INTO errores_aplicacion'));
+  assert.equal(errorInserts.length, upstreamBodies.length);
+  for (const errorInsert of errorInserts) {
+    assert.match(errorInsert, /food-ocr/);
+    assert.doesNotMatch(errorInsert, /private upstream response|private OCR text/);
+  }
+});
+
+test('food OCR aborts the upstream request when the client disconnects', async () => {
+  const image = Buffer.from([0xff, 0xd8, 0xff, 0x00]);
+  let upstreamStarted;
+  let upstreamAborted;
+  const started = new Promise((resolve) => { upstreamStarted = resolve; });
+  const aborted = new Promise((resolve) => { upstreamAborted = resolve; });
+  await withServer(async () => '27', async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const controller = new AbortController();
+    const request = fetch(`${base}/api/food-ocr`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: base, 'Content-Type': 'image/jpeg' },
+      body: image,
+      signal: controller.signal,
+    });
+    await started;
+    controller.abort();
+    await assert.rejects(request, { name: 'AbortError' });
+    await aborted;
+  }, {
+    fetchImpl: (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        upstreamAborted();
+        reject(options.signal.reason);
+      }, { once: true });
+      upstreamStarted();
+    }),
+  });
+});
+
 test('food day query returns only authenticated user records for the selected date', async () => {
   const queries = [];
   const records = [

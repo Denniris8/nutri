@@ -252,6 +252,12 @@
 - 2026-10-20 13:24 CST — Formularios de comidas, entrenamiento y plan: inputs con esquinas rectas mediante estilos CSS específicos, sin modificar estructura ni comportamiento.
 - 2026-10-20 13:26 CST — Crear plan: textarea en una fila propia y botones de acción debajo, alineados al final como en registrar comidas.
 - 2026-10-20 13:28 CST — Crear plan: reunidos enviar, guardar y cerrar en una sola barra inferior con separación y ajuste adaptable a pantallas estrechas.
+- 2026-12-11 14:21 CST — OCR de etiquetas: el descarte confirmado del borrador aborta la solicitud pendiente sin error tardío; pausar y reabrir conserva el comportamiento existente. Añadida regresión; no ejecutada por las reglas del proyecto.
+- 2026-12-11 14:30 CST — Proxy OCR: la desconexión del cliente aborta la petición a OCRia; se conserva el timeout de 120 segundos y se evita registrar/responder un error 502 al cliente desconectado. Añadida regresión; no ejecutada por las reglas del proyecto.
+- 2026-12-11 14:32 CST — Proxy OCR: añadida regresión para errores HTTP del upstream, que comprueba respuesta 502 segura y registro del estado upstream sin filtrar su cuerpo. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:34 CST — Proxy OCR: añadida regresión para la ruta de timeout, que comprueba 502 controlado y registro de código/nombre sin detalles crudos de excepción. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:36 CST — Proxy OCR: añadida regresión para JSON 200 de OCRia con `text` ausente, no textual o superior a 20 000 caracteres; verifica 502 y registro sin filtrar contenido OCR. No ejecutada por las reglas del proyecto.
+- 2026-12-11 14:40 CST — Preparación del commit: VERSION incrementada de 0.1.113 a 0.1.114; el dashboard sigue leyendo la versión desde ese archivo. Las pruebas no se ejecutaron por las reglas del proyecto.
 - 2026-10-20 10:42 CST — Si falla la preparación de sesión de comidas, ahora se muestra el aviso solicitado en rojo y quedan deshabilitados el campo y el botón de envío; el envío también verifica que la sesión esté lista.
 - 2026-10-20 10:42 CST — Actualizado `./pull` para hacer fast-forward del repositorio hermano `garmin-connect-mcp` antes de recrear los contenedores; aclarada la regla operativa en `AGENTS.md`.
 - 2026-10-20 10:14 CST — Montada la carpeta hermana `../garmin-connect-mcp` como solo lectura en `/app/garmin-connect-mcp` dentro del contenedor Nutri, ubicación que espera el código MCP actual.
