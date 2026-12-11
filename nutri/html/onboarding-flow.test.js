@@ -313,6 +313,22 @@ test('Garmin credential selectors match the dashboard fields', () => {
   }
 });
 
+test('profile save does not report a successful refresh when reloading the profile fails', async () => {
+  let profileReads = 0;
+  const flow = loadFlow('', async (url, options = {}) => {
+    if (url !== '/api/dashboard/profile') return { ok: true, json: async () => ({}) };
+    if (options.method === 'POST') return { ok: true, json: async () => ({ tmbStatus: 'existing' }) };
+    profileReads += 1;
+    return profileReads === 1
+      ? { ok: true, json: async () => ({ profile: { sex: 'masculino', heightCm: 180 } }) }
+      : { ok: false, json: async () => ({}) };
+  }, { ids: ['accountProfileForm', 'accountProfileFeedback', 'saveAccountProfileButton', 'accountSexSelect', 'accountHeightCm'] });
+  await settle();
+  await flow.elements['#accountProfileForm'].dispatch('submit');
+  assert.match(flow.elements['#accountProfileFeedback'].textContent, /Perfil actualizado, pero no se pudo refrescar/);
+  assert.doesNotMatch(flow.elements['#accountProfileFeedback'].textContent, /Perfil actualizado; se conservó/);
+});
+
 test('cancel on initial preferences revokes the session and returns to login', async () => {
   const { elements, destinations, requests } = loadFlow();
   await elements['#cancelPreferences'].dispatch('click');

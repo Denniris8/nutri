@@ -4245,7 +4245,11 @@ document.querySelector('#accountProfileForm')?.addEventListener('submit', async 
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'No se pudo guardar el perfil.');
-    await loadAccountProfile();
+    const refreshedProfile = await loadAccountProfile();
+    if (!refreshedProfile) {
+      feedback.textContent = 'Perfil actualizado, pero no se pudo refrescar la vista.';
+      return;
+    }
     feedback.textContent = result.tmbStatus === 'created' ? 'Perfil actualizado; se registró una estimación del metabolismo basal.'
       : result.tmbStatus === 'existing' ? 'Perfil actualizado; se conservó el metabolismo basal existente.'
         : result.tmbStatus === 'missing_data' ? 'Perfil actualizado; falta peso biométrico o estatura para estimar el metabolismo basal.'

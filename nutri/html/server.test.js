@@ -218,6 +218,48 @@ test('account profile rejects an out-of-range height before querying the databas
   assert.equal(queries, 0);
 });
 
+test('account profile rejects a non-object payload before querying the database', async () => {
+  let queries = 0;
+  const response = {};
+  await saveAccountProfile({
+    response, userId: '27', data: null,
+    dbQuery: async () => { queries += 1; return ''; },
+    textSql: (value) => `'${value}'`,
+    json: (res, status, body) => { res.status = status; res.body = body; },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(queries, 0);
+});
+
+test('account profile rejects unsupported sex values before querying the database', async () => {
+  let queries = 0;
+  const response = {};
+  await saveAccountProfile({
+    response, userId: '27', data: { sex: 'unspecified' },
+    dbQuery: async () => { queries += 1; return ''; },
+    textSql: (value) => `'${value}'`,
+    json: (res, status, body) => { res.status = status; res.body = body; },
+  });
+  assert.equal(response.status, 400);
+  assert.equal(queries, 0);
+});
+
+test('account profile records database failures without exposing exception text', async () => {
+  const failure = new Error('private database detail');
+  const response = {};
+  let recorded;
+  await saveAccountProfile({
+    response, userId: '27', data: { sex: 'masculino' },
+    dbQuery: async () => { throw failure; },
+    recordError: async (error) => { recorded = error; },
+    textSql: (value) => `'${value}'`,
+    json: (res, status, body) => { res.status = status; res.body = body; },
+  });
+  assert.equal(response.status, 503);
+  assert.equal(recorded, failure);
+  assert.doesNotMatch(JSON.stringify(response.body), /private database detail/);
+});
+
 test('Garmin verification rejects invalid credentials without returning a proof', async () => {
   for (const data of [
     { email: 'invalid-address', password: 'secret' },

@@ -1,6 +1,10 @@
 const { insertMifflinTmbSql, mifflinTmbStatus, mifflinTmbStatusSql } = require('./mifflin.js');
 
-async function saveAccountProfile({ response, userId, data, dbQuery, textSql, json }) {
+async function saveAccountProfile({ response, userId, data, dbQuery, textSql, json, recordError }) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    json(response, 400, { error: 'Datos del perfil no válidos.' });
+    return;
+  }
   const id = String(userId);
   if (!/^\d+$/.test(id) || !['masculino', 'femenino', 'otro'].includes(data.sex)) {
     json(response, 400, { error: 'Selecciona un sexo válido.' });
@@ -23,7 +27,8 @@ ${mifflinTmbStatusSql(id)}
 COMMIT;`);
     const status = mifflinTmbStatus(JSON.parse(result.split(/\r?\n/).at(-1)));
     json(response, 200, { ok: true, sex: data.sex, ...(hasHeight ? { heightCm: height } : {}), tmbStatus: status });
-  } catch {
+  } catch (error) {
+    try { await recordError?.(error); } catch {}
     json(response, 503, { error: 'No se pudo actualizar el perfil de cuenta.' });
   }
 }
