@@ -885,3 +885,5 @@
 - 2026-12-09 14:57 CST — PATCH incrementado de 0.1.110 a 0.1.111 para confirmar y publicar la gráfica biométrica.
 - 2026-12-09 15:02 CST — Gráfica biométrica principal desacoplada del rango del selector y configurada para consultar todo el historial sin el límite predeterminado de 100 registros; las tarjetas inferiores conservan el periodo elegido. Pruebas actualizadas, no ejecutadas.
 - 2026-12-09 15:04 CST — PATCH incrementado de 0.1.111 a 0.1.112 para confirmar y publicar la gráfica con historial completo.
+- 2026-12-11 12:06 CST — Registro por foto: OCR precarga nombre, macros y base reconocibles; con base identificada, el usuario solo indica gramos consumidos y se escalan los macros. Si la base no se reconoce, se pide confirmarla sin asumirla. Añadida regresión; pruebas no ejecutadas según las reglas del proyecto.
+- 2026-12-11 12:06 CST — Preparación para commit del flujo OCR: VERSION incrementada de 0.1.112 a 0.1.113; dashboard conserva la versión dinámica desde `VERSION`. Incluye el manejo HTTP 413 y la precarga de etiqueta reconocida. No se ejecutaron pruebas.

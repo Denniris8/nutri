@@ -429,6 +429,32 @@ test('OCR requiere confirmar la base y calcula solo lo consumido antes de añadi
   assert.equal(foodPosts, 0);
 });
 
+test('OCR con base reconocida precarga la etiqueta y solo deja pendiente el gramaje consumido', async () => {
+  const { elements, evaluate } = loadFlow('', async url => url === '/api/food-ocr'
+    ? { ok: true, json: async () => ({ text: 'Yogur natural\nValores por 100 g\nCalories 100 kcal\nProtein 5 g\nCarbohydrates 10 g\nTotal fat 2 g' }) }
+    : { ok: true, json: async () => ({}) }, labelFormFixture());
+  await elements['#registerFoodButton'].dispatch('click');
+  await evaluate("readFoodPhoto({ size: 120, type: 'image/jpeg' })");
+  const fields = elements['#foodLabelForm'].elements;
+  assert.equal(fields.food.value, 'Yogur natural');
+  assert.equal(fields.basis.value, '100');
+  assert.equal(fields.proteinG.value, '5');
+  assert.equal(fields.grams.focused, true);
+  assert.match(elements['#foodEntryFeedback'].textContent, /indica cuántos gramos consumiste/i);
+});
+
+test('OCR muestra un aviso contextual si el servidor rechaza la foto por tamaño sin JSON', async () => {
+  const { elements, evaluate } = loadFlow('', async () => ({
+    ok: false,
+    status: 413,
+    json: async () => { throw new Error('HTML response'); },
+  }), labelFormFixture());
+  await elements['#registerFoodButton'].dispatch('click');
+  await evaluate("readFoodPhoto({ size: 120, type: 'image/jpeg' })");
+  assert.match(elements['#foodEntryFeedback'].textContent, /foto es demasiado grande/i);
+  assert.equal(elements['#appNoticeText'].textContent, elements['#foodEntryFeedback'].textContent);
+});
+
 test('opening Registrar comida restores the draft without preparing an unused OpenCode session', async () => {
   const { elements, requests } = loadFlow();
   await elements['#registerFoodButton'].dispatch('click');

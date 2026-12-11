@@ -2241,6 +2241,7 @@ async function readFoodPhoto(photo) {
       headers: { 'Content-Type': photo.type },
       body: photo,
     });
+    if (response.status === 413) throw new Error('La foto es demasiado grande para leerla. Intenta con una imagen más pequeña.');
     const result = await response.json().catch(() => ({}));
     if (draftId !== foodRequestId) return;
     if (!response.ok) throw new Error(result.error || 'No se pudo leer la foto.');
@@ -2258,9 +2259,25 @@ async function readFoodPhoto(photo) {
       const matches = recognizedText.split('\n').map(line => line.match(pattern)).filter(Boolean);
       if (matches.length === 1) labelForm.elements[foodMacroKeys[index]].value = matches[0][1].replace(',', '.');
     });
+    const basis = result.text.match(/(?:por|per)\s*100\s*g\b/i)
+      ? { type: '100' }
+      : result.text.match(/(?:tamaño|size)\s*(?:de\s*)?(?:la\s*)?porción\s*[:\-]?\s*(\d+(?:[.,]\d+)?)\s*g/i)
+        || result.text.match(/(?:por|per)\s*(?:porción|serving)\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*g/i)
+        ? { type: 'portion', grams: (result.text.match(/(?:tamaño|size)\s*(?:de\s*)?(?:la\s*)?porción\s*[:\-]?\s*(\d+(?:[.,]\d+)?)\s*g/i)
+          || result.text.match(/(?:por|per)\s*(?:porción|serving)\s*(?:de\s*)?(\d+(?:[.,]\d+)?)\s*g/i))[1].replace(',', '.') }
+        : null;
+    if (basis) {
+      labelForm.elements.basis.value = basis.type;
+      if (basis.grams) labelForm.elements.portion.value = basis.grams;
+    }
+    const productName = result.text.split(/\r?\n/).map(line => line.replace(/[|:]/g, ' ').trim())
+      .find(line => line && !foodMacroLines(line) && !/(?:por|per)\s*100\s*g|(?:tamaño|size)\s*(?:de\s*)?(?:la\s*)?porción/i.test(line));
+    if (productName) labelForm.elements.food.value = productName.slice(0, 150);
     document.querySelector('#foodLabelPanel').open = true;
-    labelForm.elements.basis.focus();
-    feedback.textContent = 'Confirma la base, los valores y cuánto consumiste antes de añadir la etiqueta.';
+    (basis ? labelForm.elements.grams : labelForm.elements.basis).focus();
+    feedback.textContent = basis
+      ? 'Revisa los datos reconocidos e indica cuántos gramos consumiste.'
+      : 'Indica cuántos gramos consumiste y confirma la base de la etiqueta que no se pudo reconocer.';
     notifyApp(feedback.textContent, 'info');
   } catch (error) {
     if (draftId !== foodRequestId) return;
