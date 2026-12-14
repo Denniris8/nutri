@@ -14,6 +14,12 @@ test('calendar-day range respects 25-hour daylight-saving days', () => {
   });
 });
 
+test('calendar-day range respects a half-hour daylight-saving transition', () => {
+  assert.deepEqual(calendarDayRange('2024-10-06', 'Australia/Lord_Howe'), {
+    start: '2024-10-05 13:30:00', end: '2024-10-06 13:00:00', endDate: '2024-10-07',
+  });
+});
+
 test('calendar timezone reads only the account timezone and falls back when absent', async () => {
   let query;
   assert.equal(await readCalendarTimezone('27', async (sql) => { query = sql; return ''; }, 'UTC'), 'UTC');

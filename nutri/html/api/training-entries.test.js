@@ -298,6 +298,15 @@ test('daily steps replace the existing total for the same local date', async () 
   assert.match(statement, /energia_actividad_kcal/);
 });
 
+test('daily steps reject impossible calendar dates before querying MySQL', async () => {
+  let queried = false;
+  await assert.rejects(saveDailySteps({
+    userId: '27', date: '2026-02-30', localDate: '2026-03-01', stepsCount: 100, source: 'manual',
+    dbQuery: async () => { queried = true; }, textSql: (value) => `'${value}'`,
+  }), { status: 400 });
+  assert.equal(queried, false);
+});
+
 test('Garmin daily steps store Garmin active calories as the daily energy source', async () => {
   let statement = '';
   const saved = await saveDailySteps({

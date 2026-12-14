@@ -34,7 +34,11 @@ async function savePreferences({ request, response, data, userId, dbQuery, textS
     } else {
       let saved;
       try { saved = await dbQuery(`SELECT EXISTS(SELECT 1 FROM credenciales_integracion_usuario WHERE usuario_id=${userId} AND proveedor='garmin');`); }
-      catch { json(response, 503, { error: 'No se pudo comprobar la cuenta Garmin guardada.' }); return; }
+      catch (error) {
+        try { await recordError?.(error); } catch {}
+        json(response, 503, { error: 'No se pudo comprobar la cuenta Garmin guardada.' });
+        return;
+      }
       if (saved !== '1') {
         json(response, 400, { error: 'Prueba y confirma tu cuenta Garmin antes de continuar.' });
         return;
@@ -74,7 +78,8 @@ INSERT INTO perfil_salud_usuario(usuario_id,estado_alergias,alergias_detalle,est
 ${credentialSql}
 COMMIT;`);
     json(response, 200, { ok: true });
-  } catch {
+  } catch (error) {
+    try { await recordError?.(error); } catch {}
     json(response, 503, { error: 'No se pudieron guardar las preferencias.' });
   }
 }

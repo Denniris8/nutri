@@ -33,7 +33,7 @@
 | Funcionalidad | Módulo principal | Pruebas relacionadas |
 |---|---|---|
 | Perfil y datos de cuenta | `account-profile.js` | `server.test.js` |
-| Biométricos y TMB Mifflin | `biometrics.js`, `mifflin.js` | `server.test.js` |
+| Biométricos y TMB Mifflin | `biometrics.js`, `mifflin.js` | `server.test.js`, `mifflin.test.js` |
 | Plicometría | `plicometrics.js` | `plicometrics.test.js`, `server.test.js` |
 | Preferencias y credenciales Garmin | `preferences.js`, `integration-credentials.js` | `preferences.test.js`, `integration-credentials.test.js`, `server.test.js` |
 | Verificación y sincronización Garmin | `garmin-verification.js`, `garmin-training-sync.js` | `server.test.js` |

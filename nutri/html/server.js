@@ -151,7 +151,8 @@ function json(response, status, body) {
 }
 
 async function bodyJson(request, maxBytes = bodyLimit) {
-  if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) throw Object.assign(new Error(), { status: 415 });
+  const contentType = request.headers['content-type']?.split(';', 1)[0].trim().toLowerCase();
+  if (contentType !== 'application/json') throw Object.assign(new Error(), { status: 415 });
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
@@ -567,7 +568,18 @@ COMMIT;`);
           if (deleted.split(/\s+/).at(-1) !== '1') { authError(response, 404, 'La cuenta ya no existe.'); return; }
           setCookie(response, '', 0, request);
           json(response, 200, { ok: true });
-        } catch { authError(response, 503, 'No se pudo eliminar la cuenta.'); }
+        } catch (error) {
+          const traceId = randomUUID();
+          try {
+            await recordApplicationError({
+              dbQuery, textSql, userId: claims.sub, traceId, area: 'account-lifecycle',
+              event: 'account_delete_failed', stage: 'delete', action: 'POST /api/auth/delete',
+              method: 'POST', route: '/api/auth/delete', httpStatus: 503, error,
+              description: 'No se pudo eliminar la cuenta.',
+            });
+          } catch { console.error(JSON.stringify({ area: 'error-log', event: 'database_write_failed', trace_id: traceId })); }
+          authError(response, 503, 'No se pudo eliminar la cuenta.');
+        }
         return;
       }
       authError(response, 404, 'Ruta no encontrada.');
@@ -589,6 +601,7 @@ COMMIT;`);
       const sessionUpdate = decision === 'rejected'
         ? `UPDATE dashboard_sessions SET revoked_at=UTC_TIMESTAMP() WHERE session_id=${textSql(claims.sid)} AND revoked_at IS NULL;`
         : '';
+      const traceId = randomUUID();
       try {
         await dbQuery(`START TRANSACTION;
 INSERT INTO dashboard_terms_decisions(usuario_id,terms_version,decision,decided_at) VALUES (${claims.sub},${termsVersion},${textSql(decision)},UTC_TIMESTAMP()) AS incoming ON DUPLICATE KEY UPDATE decision=incoming.decision,decided_at=incoming.decided_at;
@@ -596,7 +609,17 @@ ${sessionUpdate}
 COMMIT;`);
         if (decision === 'rejected') setCookie(response, '', 0, request);
         json(response, 200, { ok: true, decision });
-      } catch { authError(response, 503, 'No se pudo guardar la decisión.'); }
+      } catch (error) {
+        try {
+          await recordApplicationError({
+            dbQuery, textSql, userId: claims.sub, traceId, area: 'terms-consent',
+            event: 'decision_save_failed', stage: 'database', action: 'POST /api/terms/decision',
+            method: 'POST', route: '/api/terms/decision', httpStatus: 503, error,
+            description: 'No se pudo guardar la decisión sobre los términos.',
+          });
+        } catch { console.error(JSON.stringify({ area: 'error-log', event: 'database_write_failed', trace_id: traceId })); }
+        authError(response, 503, 'No se pudo guardar la decisión.');
+      }
       return;
     }
 
@@ -1659,7 +1682,16 @@ SELECT 'previousPlan'; SELECT JSON_OBJECT('createdAt',DATE_FORMAT(creado_en,'%Y-
       let data;
       try { data = await bodyJson(request); }
       catch (error) { authError(response, error.status || 400, 'Datos no válidos.'); return; }
-      await savePreferences({ request, response, data, userId: claims.sub, dbQuery, textSql, json, secret: jwtSecret });
+      const traceId = randomUUID();
+      await savePreferences({
+        request, response, data, userId: claims.sub, dbQuery, textSql, json, secret: jwtSecret,
+        recordError: (error) => recordApplicationError({
+          dbQuery, textSql, userId: claims.sub, traceId, area: 'preferences',
+          event: 'save_failed', stage: 'database', action: 'POST /api/onboarding/preferences',
+          method: 'POST', route: '/api/onboarding/preferences', httpStatus: 503, error,
+          description: 'No se pudieron guardar las preferencias.',
+        }),
+      });
       return;
     }
 

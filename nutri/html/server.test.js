@@ -45,6 +45,19 @@ const post = (url, data, headers = {}) => fetch(url, {
   body: JSON.stringify(data),
 });
 
+test('JSON request parser rejects a media type that only shares the JSON prefix', async () => {
+  await withServer(async () => { throw new Error('JSONP must be rejected before database access'); }, async (base) => {
+    const response = await post(`${base}/api/auth/login`, { email: demo.email, password: demo.password }, { 'Content-Type': 'application/jsonp' });
+    assert.equal(response.status, 415);
+  });
+});
+
+test('registration password fields expose the server byte-length ceiling in the browser', () => {
+  const loginHtml = readFileSync(require.resolve('./login.html'), 'utf8');
+  assert.match(loginHtml, /id="registerPassword"[^>]*maxlength="128"/);
+  assert.match(loginHtml, /id="confirmPassword"[^>]*maxlength="128"/);
+});
+
 test('manual device mode does not request Garmin confirmation despite retained connection metadata', async () => {
   await withServer(async (sql) => {
     if (sql.includes('SELECT s.usuario_id')) return '27';
@@ -144,6 +157,10 @@ test('readiness checks MySQL without exposing failures and liveness remains inde
     }
     const live = await fetch(base + '/healthz');
     assert.equal(live.status, 200);
+    assert.equal(live.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(live.headers.get('x-frame-options'), 'DENY');
+    assert.equal(live.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.match(live.headers.get('content-security-policy'), /frame-ancestors 'none'/);
     await live.text();
     const invalidMethod = await post(base + '/readyz', {});
     assert.equal(invalidMethod.status, 405);
@@ -1318,10 +1335,17 @@ test('registration stores email and creates an authenticated session without ver
 
 test('email verification consumes the one-time token and marks the account verified', async () => {
   let verificationSql = '';
-  await withServer(async (sql) => { verificationSql = sql; return '1\tuser@example.com'; }, async (base) => {
+  let attempts = 0;
+  await withServer(async (sql) => {
+    verificationSql = sql;
+    attempts += 1;
+    return attempts === 1 ? '1\tuser@example.com' : '0\t';
+  }, async (base) => {
     const response = await post(base + '/api/auth/verify-email', { token: 'A'.repeat(43) });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { ok: true, email: 'user@example.com' });
+    const replay = await post(base + '/api/auth/verify-email', { token: 'A'.repeat(43) });
+    assert.equal(replay.status, 400);
   });
   assert.match(verificationSql, /UPDATE tokens_cuenta_email/);
   assert.match(verificationSql, /correo_verificado_en/);
@@ -1383,6 +1407,7 @@ test('biometric validation requires weight and keeps optional BIA fields source-
   assert.equal(validateBiometric({ source: 'manual', weightKg: '70', notes: '' }).notes, '');
   assert.equal(validateBiometric({ source: 'manual', weightKg: '70', notes: '   ' }).notes, '');
   assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', notes: 'x'.repeat(1001) }));
+  assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', notes: 'nota\u0000inválida' }));
   assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', notes: 12 }));
   assert.throws(() => validateBiometric({ source: 'manual', weightKg: '70', bmi: '22' }));
   assert.throws(() => validateBiometric({ source: 'bia', weightKg: '10' }));
@@ -1529,6 +1554,24 @@ test('rejecting terms revokes the active session', async () => {
   });
 });
 
+test('terms decision database failure is logged without exposing its details', async () => {
+  const queries = [];
+  await withServer(async (sql) => {
+    queries.push(sql);
+    if (sql.includes('SELECT s.usuario_id')) return '27';
+    if (sql.includes('INSERT INTO dashboard_terms_decisions')) throw new Error('private terms database detail');
+    return '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await post(base + '/api/terms/decision', { decision: 'accepted' }, { Cookie: cookie });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'No se pudo guardar la decisión.' });
+  });
+  const diagnostic = queries.find((sql) => sql.includes('INSERT INTO errores_aplicacion')) || '';
+  assert.match(diagnostic, /decision_save_failed/);
+  assert.doesNotMatch(diagnostic, /private terms database detail/);
+});
+
 test('account deletion requires the current password and sends a cascade delete', async () => {
   const salt = randomBytes(16);
   const hash = scryptSync(demo.password, salt, 64);
@@ -1550,6 +1593,27 @@ test('account deletion requires the current password and sends a cascade delete'
     assert.ok(queries.some((sql) => sql.includes('DELETE FROM usuarios WHERE id=27')));
     assert.ok(queries.every((sql) => !sql.includes('9999')));
   });
+});
+
+test('account deletion failure is logged safely and keeps the generic response', async () => {
+  const salt = randomBytes(16);
+  const hash = scryptSync(demo.password, salt, 64);
+  const queries = [];
+  await withServer(async (sql) => {
+    queries.push(sql);
+    if (sql.includes('SELECT s.usuario_id')) return '27';
+    if (sql.includes('FROM usuarios WHERE id=27')) return `${salt.toString('hex')}\t${hash.toString('hex')}\t1`;
+    if (sql.includes('DELETE FROM usuarios WHERE id=27')) throw new Error('private database detail');
+    return '';
+  }, async (base) => {
+    const cookie = `nutri_session=${signJwt('27', '123e4567-e89b-42d3-a456-426614174000', 'test-jwt-secret-must-be-at-least-32-bytes')}`;
+    const response = await post(base + '/api/auth/delete', { password: demo.password }, { Cookie: cookie });
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'No se pudo eliminar la cuenta.' });
+  });
+  const diagnostic = queries.find((sql) => sql.includes('INSERT INTO errores_aplicacion'));
+  assert.match(diagnostic, /account_delete_failed/);
+  assert.doesNotMatch(diagnostic, /private database detail/);
 });
 
 test('registration rejects invalid origins and invalid fields before database access', async () => {

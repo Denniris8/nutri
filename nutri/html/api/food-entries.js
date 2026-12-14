@@ -44,7 +44,7 @@ function validateFoodEntry(data) {
     throw Object.assign(new Error('La fecha de registro no es válida.'), { status: 400 });
   }
   const descripcion = typeof data.descripcion === 'string' ? data.descripcion.trim() : '';
-  if (!descripcion || descripcion.length > 5000) throw Object.assign(new Error('Describe los alimentos consumidos (máximo 5000 caracteres).'), { status: 400 });
+  if (!descripcion || descripcion.length > 5000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(descripcion)) throw Object.assign(new Error('Describe los alimentos consumidos (máximo 5000 caracteres).'), { status: 400 });
   const requestId = typeof data.requestId === 'string' ? data.requestId : '';
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
     throw Object.assign(new Error('La solicitud de guardado no es válida.'), { status: 400 });
@@ -155,13 +155,14 @@ function selectedNutritionDateAnswer(question, answer) {
   const text = String(answer || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\./g, '').trim();
   const affirmative = /^(?:si|confirmo|correcto|de acuerdo|claro|adelante)(?:\b|$)/.test(text);
   const negative = /^(?:no|cambiar|cancela|cancelar)(?:\b|$)/.test(text);
-  const time = parseFoodTime(answer);
+  const lastSecond = /^(?:23:59:59|11:59:59\s*(?:p\s*m|pm))$/.test(text);
+  const time = lastSecond ? { hours: [23], minute: 59 } : parseFoodTime(answer);
   const timeOnly = /^\s*(?:(?:a\s+las?\s+)|(?:la\s+hora\s+es\s+))?\d{1,2}(?::\d{2})?(?::\d{2})?\s*(?:am|pm|a\s*m|p\s*m|de la manana|de la tarde|de la noche)?\s*$/i.test(text);
   const mentionsTime = timeOnly || /\b(?:hora|a las?|am|pm|manana|tarde|noche)\b/.test(text);
   if (negative) return { confirmed: false, declined: true };
   if (mentionsTime) {
     if (time && !time.invalid && !time.ambiguous && time.hours.length === 1) {
-      return { confirmed: true, time, lastSecond: /(?:23:59:59|11:59:59\s*(?:p\s*m|pm))/.test(text) };
+      return { confirmed: true, time, lastSecond };
     }
     return { confirmed: false, declined: false };
   }

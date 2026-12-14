@@ -1,11 +1,17 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { applyExplicitGrams, applyExplicitQuantities, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, confirmedNutritionDateAnswer, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, needsSelectedNutritionDateConfirmation, numberVisibleFoodMeals, parseDeclaredFoodShortcut, pendingFoodItemSql, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, selectedNutritionDateAnswer, usedFoodWebSearch } = require('./food-entries.js');
+const { applyExplicitGrams, applyExplicitQuantities, applyOpenFoodFactsMacros, applyPreviewQuantityEdits, confirmedNutritionDateAnswer, foodItemIssues, getFoodEntryProgress, hasExplicitVolume, isGenericEstimatePermissionQuestion, needsSelectedNutritionDateConfirmation, numberVisibleFoodMeals, parseDeclaredFoodShortcut, pendingFoodItemSql, readPendingFoodDraft, repairEstimatedEnergy, reportFoodProgress, selectedNutritionDateAnswer, usedFoodWebSearch, validateFoodEntry } = require('./food-entries.js');
 
 test('accepts confirmed teaspoon and tablespoon quantities without requiring grams', () => {
   for (const quantityText of ['1 cucharadita', 'una cucharadita', '2 cditas.', '1 cucharada', 'dos cucharadas', '2 cdas.', 'una pizca', '1 taza', 'un puñado', '2 piezas']) {
     assert.equal(hasExplicitVolume({ quantityGrams: null, quantityText }), true);
   }
+});
+
+test('food entry rejects control characters before starting its analysis', () => {
+  const data = { fecha: '2026-12-14', descripcion: 'manzana\u0000', requestId: '123e4567-e89b-42d3-a456-426614174000', timezone: 'UTC' };
+  assert.throws(() => validateFoodEntry(data), { status: 400 });
+  assert.equal(validateFoodEntry({ ...data, descripcion: 'manzana\n y yogur' }).descripcion, 'manzana\n y yogur');
 });
 
 test('subtracts the weighed sausage from the egg total instead of reusing the sausage weight', () => {
@@ -42,6 +48,8 @@ test('uses the suggested end-of-day time only when the selected-date confirmatio
   assert.deepEqual(selectedNutritionDateAnswer(question, 'Sí'), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
   assert.equal(selectedNutritionDateAnswer(question, 'No').declined, true);
   assert.equal(selectedNutritionDateAnswer(question, 'A las 8:30 p. m.').time.hours[0], 20);
+  assert.deepEqual(selectedNutritionDateAnswer(question, '11:59:59 p. m.'), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
+  assert.deepEqual(selectedNutritionDateAnswer(question, '23:59:59'), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
 });
 
 test('detects generic-macro permission questions so the server can resolve them automatically', () => {
@@ -264,4 +272,9 @@ test('per-100 g source products are never applied to foods measured by volume', 
   const [kept, replaced] = applyOpenFoodFactsMacros([volume, grams], [product]);
   assert.equal(kept.macroBasis, 'per_portion');
   assert.equal(replaced.macroBasis, 'per_100g');
+});
+
+test('Open Food Facts never overwrites macros declared directly by the user', () => {
+  const declared = { name: 'Leche', macroSource: 'declarado_usuario', targetItemId: null, macros: { energyKcal: 60 } };
+  assert.deepEqual(applyOpenFoodFactsMacros([declared], [{ name: 'Leche', macroSource: 'open_food_facts', macros: { energyKcal: 50 } }]), [declared]);
 });

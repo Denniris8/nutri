@@ -654,7 +654,6 @@ details:not([open]) > .collapsible-summary::after { transform: rotate(-90deg); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
-  .assistant-thinking { animation: assistant-spin .8s linear infinite !important; }
 }
 
 /* Móvil: navegación persistente y contenido refluido; no se ocultan secciones */

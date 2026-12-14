@@ -208,6 +208,17 @@ test('Chef includes estimated manual step energy in calories and carbohydrate ta
   assert.equal(context.stepEnergyKcal, 254.2);
 });
 
+test('Chef withholds exercise-adjusted targets when Garmin activity energy is unavailable', () => {
+  const context = buildChefNutritionContext({
+    date: '2026-10-28', foodRecords: [], trainingRecords: [],
+    exercise: { hasActivityData: true, garminActiveUnavailable: true, adjustmentKcal: null },
+    activePlan: { macros: { calorias_kcal: 2000, proteinas_g: 120, carbohidratos_g: 200, grasas_g: 60 } },
+  });
+  assert.equal(context.nutrients.caloriesKcal.target, null);
+  assert.equal(context.nutrients.carbohydrateG.target, null);
+  assert.equal(context.nutrients.proteinG.target, 120);
+});
+
 test('Chef context does not treat days without completed meals as zero consumption', () => {
   const context = buildChefNutritionContext({
     date: '2026-10-28', foodRecords: [], trainingRecords: [], exercise: { adjustmentKcal: 0 },

@@ -12,6 +12,7 @@ test('visible alerts use one scoped update and reject invalid ids before queryin
   assert.equal(await markVisibleNotificationsRead({ ...options, ids: ['1', '2', '1'] }), true);
   assert.match(queries[0], /UPDATE notificaciones_usuario .*WHERE usuario_id=27 AND id IN \(1,2\);/);
   await assert.rejects(markVisibleNotificationsRead({ ...options, ids: ['1 OR 1=1'] }), { status: 400 });
+  await assert.rejects(markVisibleNotificationsRead({ ...options, ids: Array.from({ length: 51 }, (_, index) => String(index + 1)) }), { status: 400 });
   assert.equal(queries.length, 1);
 });
 

@@ -24,7 +24,8 @@ function validateBiometric(data) {
     muscle: metric(data.musclePct, 0, 80),
     notes: data.notes == null || data.notes === '' ? '' : typeof data.notes === 'string' ? data.notes.trim() : null,
   };
-  if (record.weight === null || record.notes === null || record.notes.length > 1000) throw new Error('invalid_record');
+  if (record.weight === null || record.notes === null || record.notes.length > 1000
+    || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(record.notes)) throw new Error('invalid_record');
   if (record.source === 'manual' && [record.bodyAge, record.bodyFat, record.bmr, record.visceral, record.bmi, record.muscle].some((value) => value !== null)) throw new Error('manual_weight_only');
   return record;
 }

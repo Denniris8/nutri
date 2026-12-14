@@ -14,7 +14,8 @@ self.addEventListener('activate', (event) => event.waitUntil((async () => {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== self.location.origin || !appShell.has(url.pathname)) return;
+  if (request.method !== 'GET' || url.origin !== self.location.origin || !appShell.has(url.pathname)
+    || url.pathname === '/login.html' && url.search) return;
   event.respondWith((async () => {
     const key = new Request(`${url.origin}${url.pathname}${url.search}`);
     let response;

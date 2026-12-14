@@ -23,6 +23,24 @@ test('invalid preference timezone is rejected before querying the database', asy
   assert.equal(queries, 0);
 });
 
+test('preference persistence failure is reported without changing its safe response', async () => {
+  const response = {};
+  let recorded = false;
+  await savePreferences({
+    request: { headers: { 'x-client-timezone': 'UTC' } },
+    response,
+    data: { patronAlimentario: 'omnivoro', deviceMode: 'ninguno', allergiesStatus: 'ninguna_conocida', medicationsStatus: 'ninguno' },
+    userId: '27', dbQuery: async () => { throw new Error('private database detail'); },
+    textSql: (value) => `'${value}'`,
+    json: (res, status, body) => { res.status = status; res.body = body; },
+    recordError: async (error) => { recorded = error.message === 'private database detail'; },
+    secret: 'test-jwt-secret-must-be-at-least-32-bytes',
+  });
+  assert.equal(recorded, true);
+  assert.equal(response.status, 503);
+  assert.deepEqual(response.body, { error: 'No se pudieron guardar las preferencias.' });
+});
+
 test('reads only the authenticated user Garmin email from encrypted credentials', async () => {
   const secret = 'test-jwt-secret-must-be-at-least-32-bytes';
   const encrypted = encryptGarminCredentials('owner@example.com', 'private-password', secret);

@@ -80,6 +80,13 @@ test('a cancellation tombstone prevents a late plan generation from reopening th
   assert.equal(row.state, 'cancelado');
 });
 
+test('plan drafts reject unsafe revisions before querying the database', async () => {
+  let queries = 0;
+  const draft = planDraftStore('27', '123e4567-e89b-42d3-a456-426614174000', async () => { queries += 1; }, (value) => `'${value}'`);
+  await assert.rejects(draft.claim(Number.MAX_SAFE_INTEGER + 1), { status: 409 });
+  assert.equal(queries, 0);
+});
+
 test('training plan requires four numeric rest-day macro estimates', () => {
   const valid = { estado: 'plan_listo', macros_objetivo: { proteinas_g: 140, carbohidratos_g: 220, grasas_g: 65, calorias_kcal: 2000 }, plan_markdown: planText };
   const ready = parseTrainingPlanReply([{ type: 'text', text: JSON.stringify(valid) }], planPrompt);

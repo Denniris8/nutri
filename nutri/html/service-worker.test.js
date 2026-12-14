@@ -56,6 +56,7 @@ test('service worker ignores API, POST, and cross-origin requests', () => {
     new Request(`${origin}/onboarding-flow.js`, { method: 'POST' }),
     new Request(`${origin}/api/food-entries`),
     new Request('https://other.example/onboarding-flow.js'),
+    new Request(`${origin}/login.html?reset=secret-token`),
   ]) {
     listeners.fetch({ request, respondWith: () => { respondWithCalls += 1; } });
   }
