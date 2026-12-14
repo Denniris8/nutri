@@ -48,8 +48,14 @@ test('uses the suggested end-of-day time only when the selected-date confirmatio
   assert.deepEqual(selectedNutritionDateAnswer(question, 'Sí'), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
   assert.equal(selectedNutritionDateAnswer(question, 'No').declined, true);
   assert.equal(selectedNutritionDateAnswer(question, 'A las 8:30 p. m.').time.hours[0], 20);
+  assert.deepEqual(selectedNutritionDateAnswer(question, 'A las 12:30 de la noche').time, { hours: [0], minute: 30, precision: 'minute' });
+  assert.equal(selectedNutritionDateAnswer(question, 'A las 12 de la tarde').time.hours[0], 12);
+  assert.equal(selectedNutritionDateAnswer(question, 'A las 11 de la noche').time.hours[0], 23);
   assert.deepEqual(selectedNutritionDateAnswer(question, '11:59:59 p. m.'), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
   assert.deepEqual(selectedNutritionDateAnswer(question, '23:59:59'), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
+  for (const answer of ['A las 11:59:59 p. m.', 'A las 23:59:59', 'La hora es 23:59:59']) {
+    assert.deepEqual(selectedNutritionDateAnswer(question, answer), { confirmed: true, time: { hours: [23], minute: 59 }, lastSecond: true });
+  }
 });
 
 test('detects generic-macro permission questions so the server can resolve them automatically', () => {
@@ -102,6 +108,12 @@ test('parses only a complete, validated user-declared single-food shortcut', () 
   assert.equal(reply.items[0].macroSource, 'declarado_usuario');
   assert.equal(reply.items[0].quantityGrams, 150);
   assert.equal(reply.items[0].macros.energyKcal, 135);
+  for (const basis of ['porción de 30 g', 'envase de 500 g']) {
+    const label = `Yogur natural | etiqueta por ${basis}; cantidad consumida: 150 g | total consumido: 135 kcal; 15 g proteínas; 9 g carbohidratos; 4 g grasas`;
+    assert.deepEqual(parseDeclaredFoodShortcut(label), reply);
+    assert.equal(parseDeclaredFoodShortcut(label.replace('total consumido: ', '')), null);
+    assert.equal(parseDeclaredFoodShortcut(label.replace('135 kcal', '135 g kcal')), null);
+  }
   assert.equal(parseDeclaredFoodShortcut('Yogur natural 150 g, 135 kcal'), null);
   assert.deepEqual(Object.keys(reply.items[0].macros), ['energyKcal', 'proteinG', 'carbohydrateG', 'fatG']);
 });
@@ -250,6 +262,19 @@ test('preview quantity edits scale saved portion macros and preserve source meta
   assert.equal(resultItem.sourceUrl, prior.sourceUrl);
 });
 
+test('editing two portions of the same food uses their weights before either edit', () => {
+  const prior = [100, 150].map((grams) => ({
+    name: 'Arroz', sourceText: `${grams} g de arroz`, quantityText: `${grams} g`,
+    quantityGrams: grams, macroBasis: 'per_portion', macros: { energyKcal: grams * 2 },
+  }));
+  const items = prior.map((item) => ({ ...item }));
+  applyPreviewQuantityEdits(items, prior, prior.map((item) => ({
+    originalName: item.name, originalSourceText: item.sourceText, originalQuantityText: item.quantityText,
+    name: item.name, quantityText: `${item.quantityGrams + 50} g`,
+  })));
+  assert.deepEqual(items.map((item) => [item.quantityGrams, item.macros.energyKcal]), [[150, 300], [200, 400]]);
+});
+
 test('preview quantity edits leave indistinguishable duplicate foods unchanged', () => {
   const prior = {
     sourceText: 'pollo', name: 'Pollo', quantityText: '100 g', quantityGrams: 100,
@@ -263,6 +288,15 @@ test('preview quantity edits leave indistinguishable duplicate foods unchanged',
     name: 'Pollo', quantityText: '150 g',
   }]);
   assert.deepEqual(items, original);
+});
+
+test('an explicit volume clears inferred grams and rules out macros per 100 g', () => {
+  const milk = { name: 'Leche', quantityGrams: 250, quantityText: '250 g', macroBasis: 'per_100g' };
+  applyExplicitQuantities([milk], '250 mililitros de leche');
+  assert.equal(milk.quantityText, '250 ml');
+  assert.equal(milk.quantityGrams, null);
+  assert.ok(foodItemIssues(milk).includes('volume_requires_per_portion'));
+  assert.ok(hasExplicitVolume({ quantityGrams: null, quantityText: '250 mililitros' }));
 });
 
 test('per-100 g source products are never applied to foods measured by volume', () => {

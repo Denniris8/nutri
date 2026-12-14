@@ -655,6 +655,23 @@ test('pausing an unsent meal keeps its text and date without deleting the draft'
   assert.equal(requests.some(([, options]) => options?.method === 'DELETE'), false);
 });
 
+test('a rejected meal without a server draft stays editable after pausing', async () => {
+  const { elements } = loadFlow('', async (url) => url === '/api/food-entries'
+    ? { ok: false, status: 400, json: async () => ({ error: 'Revisa la descripción.' }) }
+    : { ok: true, json: async () => ({}) }, { ids: ['pauseFoodButton'] });
+  await elements['#registerFoodButton'].dispatch('click');
+  const description = elements['#foodDescription'];
+  const draft = '150 g de pollo\n100 g de arroz';
+  description.value = draft;
+  await elements['#registerFoodForm'].dispatch('submit');
+  await settle();
+  assert.equal(description.value, draft);
+  assert.equal(description.disabled, false);
+  await elements['#pauseFoodButton'].dispatch('click');
+  await elements['#registerFoodButton'].dispatch('click');
+  assert.equal(description.value, draft);
+});
+
 test('food modal shows a safe OpenCode transport error without trace details', async () => {
   const { elements } = loadFlow('', async (url) => url === '/api/food-entries'
     ? { ok: false, json: async () => ({ message: 'El servicio no respondió.' }) }
@@ -761,10 +778,42 @@ test('temporary food errors retain the message and retry the identical payload',
   assert.ok(message);
   const retry = message.children.find((node) => node.className === 'button-muted food-chat-retry');
   assert.ok(retry);
+  elements['#foodDescription'].value = 'También comí arroz';
+  await retry.dispatch('click');
+  await settle();
+  assert.equal(posts.length, 1);
+  assert.equal(elements['#foodDescription'].value, 'También comí arroz');
+  assert.match(elements['#appNoticeText'].textContent, /cambios sin enviar/);
+  assert.ok(message.children.includes(retry));
+  elements['#foodDescription'].value = '';
   await retry.dispatch('click');
   await settle();
   assert.equal(posts.length, 2);
   assert.equal(posts[0], posts[1]);
+});
+
+test('editing the meal search clears old matches and ignores late results', async () => {
+  const pending = [];
+  const { elements } = loadFlow('', async (url) => url.startsWith('/api/food-entries?buscar=')
+    ? new Promise((resolve) => pending.push(resolve))
+    : { ok: true, json: async () => ({}) }, { ids: ['foodHistoryForm', 'foodHistoryResults'] });
+  const form = elements['#foodHistoryForm'];
+  const list = elements['#foodHistoryResults'];
+  form.elements = { query: { value: 'pollo' } };
+  const response = { ok: true, json: async () => ({ meals: [{ id: '1', fecha: '2026-12-01', ingredients: 'Pollo' }] }) };
+  const first = form.dispatch('submit');
+  pending.shift()(response);
+  await first;
+  assert.equal(list.children.length, 1);
+  form.elements.query.value = 'arroz';
+  form.dispatch('input');
+  assert.equal(list.children.length, 0);
+  const second = form.dispatch('submit');
+  form.elements.query.value = '';
+  form.dispatch('input');
+  pending.shift()(response);
+  await second;
+  assert.equal(list.children.length, 0);
 });
 
 test('stale food responses cannot replace a more recent list or saved result', async () => {
@@ -1161,7 +1210,24 @@ test('clarification applies multiple preview edits together in the reply compose
     && child.children?.[1]?.textContent === '¿Cuántos gramos?');
   assert.ok(questionIndex > chatChildren.indexOf(preview), 'La pregunta debe aparecer después de los campos editables');
   const rows = preview.children.filter((child) => child.className === 'food-preview-row');
+  const description = elements['#foodDescription'];
+  assert.equal(description.required, true);
+  rows[0].children[1].value = '125 g';
+  await rows[0].children[1].dispatch('input');
+  assert.equal(rows[0].children[3].hidden, true);
+  assert.match(rows[0].children[2].textContent, /recalcular/i);
+  assert.ok(!rows[1].children[3].hidden);
+  assert.equal(description.value, '');
+  assert.equal(description.required, false);
+  rows[0].children[1].value = '100 g';
+  await rows[0].children[1].dispatch('input');
+  assert.equal(rows[0].children[3].hidden, false);
+  assert.match(rows[0].children[3].textContent, /165 kcal/);
+  assert.equal(rows[0].children[2].textContent, 'Macros estimados');
+  assert.equal(description.required, true);
   rows[0].children[0].value = 'Pollo asado';
+  await rows[0].children[0].dispatch('input');
+  assert.equal(rows[0].children[3].hidden, true);
   rows[0].children[1].value = '150 g';
   elements['#foodDescription'].value = 'El arroz ya estaba cocido.';
   await rows[0].children[1].dispatch('input');
@@ -1176,6 +1242,7 @@ test('clarification applies multiple preview edits together in the reply compose
   assert.equal(sentEdits.length, 2);
   assert.equal(sentEdits[0].name, 'Pollo asado');
   assert.equal(sentEdits[1].quantityText, '75 g');
+  assert.equal(description.required, true);
 });
 
 test('restored food drafts place their current question after the editable preview without duplicating it', async () => {

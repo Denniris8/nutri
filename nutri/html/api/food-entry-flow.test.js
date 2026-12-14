@@ -395,8 +395,8 @@ test('estima los macros en una sola respuesta real de OpenCode sin búsquedas ni
   }
 });
 
-test('guarda el formato completo declarado sin crear ni consultar una sesión OpenCode', async () => {
-  const description = 'Yogur natural | cantidad consumida: 150 g | 135 kcal; 15 g proteína; 9 g carbohidratos; 4 g grasa';
+test('guarda los gramos y totales del formulario de etiqueta sin consultar OpenCode', async () => {
+  const description = 'Yogur natural | etiqueta por 100 g; cantidad consumida: 150 g | total consumido: 135 kcal; 15 g proteínas; 9 g carbohidratos; 4 g grasas';
   const statements = [];
   let committed = false;
   const dbQuery = async (sql) => {
@@ -421,7 +421,7 @@ test('guarda el formato completo declarado sin crear ni consultar una sesión Op
     requestOpenCode: async () => { throw new Error('OpenCode must not be called for fully declared data'); },
   }));
   assert.equal(responseBody.state, 'completado');
-  assert.ok(statements.some((sql) => sql.includes("'declarado_usuario'")));
+  assert.ok(statements.some((sql) => sql.includes("'150 g',150,'declarado_usuario','declarado_usuario','per_portion','declarado',135,132,15,9,4)")));
   assert.equal(statements.filter((sql) => sql.includes("SELECT 'records';")).length, 1);
 });
 
@@ -433,6 +433,11 @@ test('reutiliza macros del alimento referenciado y los escala a la cantidad nuev
   assert.equal(reused.macroSource, 'webfetch');
   assert.equal(reused.sourceUrl, source.sourceUrl);
   assert.equal(reused.referenceMacrosReused, true);
+  const per100g = { ...source, basis: 'per_100g', quantityGrams: 200 };
+  const [scaled] = applyFoodMacroReferences([item], [per100g]);
+  assert.deepEqual(scaled.macros, { energyKcal: 99, proteinG: 18.6, carbohydrateG: 0, fatG: 2.16 });
+  const [mixedBases] = applyFoodMacroReferences([item], [per100g, { ...per100g, itemId: '42', basis: 'per_portion' }]);
+  assert.equal(mixedBases.referenceMacrosReused, undefined);
   const [ambiguous] = applyFoodMacroReferences([item], [source, { ...source, itemId: '42', energyKcal: 160 }]);
   assert.equal(ambiguous.referenceMacrosReused, undefined);
   const [missingQuantity] = applyFoodMacroReferences([{ name: 'Pollo asado', quantityGrams: null }], [source]);

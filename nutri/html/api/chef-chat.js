@@ -113,9 +113,10 @@ async function openChefSession(userId, config, request, missingSessionId) {
     sessions.delete(userId);
   }
   const owned = await listOwnedChefSessions(userId, request);
+  const lastActivity = ({ time }) => new Date(time?.updated ?? time?.created ?? 0).getTime() || 0;
   const reusable = owned
     .filter((session) => session.id !== missingSessionId && session.metadata.chefConfigSha256 === fingerprint)
-    .sort((a, b) => Date.parse(b.time?.updated || b.time?.created || 0) - Date.parse(a.time?.updated || a.time?.created || 0))[0];
+    .sort((a, b) => lastActivity(b) - lastActivity(a))[0];
   await removeChefSessions(owned.filter((session) => session.id !== reusable?.id).map((session) => session.id), request);
   if (reusable) {
     sessions.set(userId, { id: reusable.id, fingerprint });

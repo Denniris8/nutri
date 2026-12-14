@@ -1,3 +1,16 @@
+- 2026-12-14 15:47 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.118 a 0.1.119; dashboard sincronizado automáticamente desde VERSION.
+- 2026-12-14 15:46 CST — Historial de comidas: al editar o borrar la búsqueda se retiran las coincidencias anteriores y se ignoran respuestas y avisos obsoletos. Prueba añadida, sin ejecutar.
+- 2026-12-14 15:45 CST — Vista previa de comidas: se ocultan los macros anteriores al editar nombre o cantidad y se recuperan al deshacer la edición. Prueba ampliada, sin ejecutar.
+- 2026-12-14 15:43 CST — Vista previa de comidas: «Enviar mensaje» admite correcciones sin texto adicional y vuelve a exigir texto al deshacerlas. Prueba de edición ampliada, sin ejecutar.
+- 2026-12-14 15:42 CST — Registrar comida: «Reintentar envío» conserva el texto y los ajustes nuevos, muestra un aviso y evita reenviar el mensaje anterior mientras haya cambios pendientes. Prueba ampliada, sin ejecutar.
+- 2026-12-14 15:38 CST — Registrar comida: se recuperan el texto original y los ajustes de vista previa tras un rechazo de validación sin borrador del servidor. Prueba de pausa y reapertura añadida, sin ejecutar.
+- 2026-12-14 15:38 CST — Comidas: al reutilizar alimentos por referencia se escalan los macros por 100 g según su base y se distinguen de los valores por porción. Pruebas ampliadas, sin ejecutar.
+- 2026-12-14 15:36 CST — Comidas: al identificar un volumen explícito se descartan gramos inferidos para evitar el escalado por peso. Se reconoce «mililitros» en la validación. Prueba añadida, sin ejecutar.
+- 2026-12-14 15:34 CST — Vista previa de comidas: se identifican las porciones antes de aplicar cambios de gramaje para que una edición no oculte otra del mismo alimento. Prueba de regresión añadida, sin ejecutar.
+- 2026-12-14 15:34 CST — Comidas: se prioriza la hora confirmada al cerrar el día, se admite «a las 11:59:59 p. m.» y se conservan los segundos al retomar la confirmación tras una aclaración. Pruebas ampliadas, sin ejecutar.
+- 2026-12-14 15:33 CST — Comidas y entrenamientos: «12 de la noche» se interpreta como medianoche y conserva los minutos. Añadidos casos de medianoche, mediodía y 23:00, sin ejecutar.
+- 2026-12-14 15:31 CST — Comidas: guardado directo de etiquetas completas del formulario en gramos, conservando totales consumidos sin volver a escalarlos. Corregida la aceptación de unidades duplicadas o incorrectas. Pruebas de análisis y guardado actualizadas, sin ejecutar.
+- 2026-12-14 15:29 CST — Chef: se conserva la sesión compatible de actividad más reciente al recuperar marcas de tiempo en milisegundos. Prueba de recuperación ampliada, sin ejecutar.
 - 2026-12-07 14:07 CST — Registro de comidas: estimación directa en un análisis, sin búsqueda web ni consulta de macros históricos. Las etiquetas completas conservan el guardado local; se mantienen las referencias explícitas, la validación y la lectura de confirmación. Pruebas adaptadas, no ejecutadas.
 - 2026-11-23 09:25 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.90 a 0.1.91; el dashboard sigue leyendo la versión desde ese archivo.
 - 2026-11-23 09:24 CST — OpenCode: actualizadas a 2.4.0 la versión fijada del instalador y la etiqueta de imagen Docker. No se reconstruyeron ni levantaron contenedores.

@@ -38,9 +38,13 @@ test('Chef loads its canonical prompt, answers in a user-owned tool-free session
   assert.equal(await deleteChefSession({ userId: '987654', requestOpenCode }), true);
   assert.equal(calls.at(-1).endpoint, '/session/ses_chef123');
 
-  sessions.push({ id: 'ses_recovered', metadata });
+  sessions.push(
+    { id: 'ses_older', metadata, time: { created: 1700000000000 } },
+    { id: 'ses_recovered', metadata, time: { created: 1690000000000, updated: 1710000000000 } },
+  );
   await sendChefMessage({ userId: '987654', message: 'Retoma la receta', nutritionContext: { date: '2026-10-28' }, readConfig: async () => ({ model: null, agent: 'build', variant: null, requestTimeoutMs: 10000 }), requestOpenCode });
   assert.ok(calls.some((call) => call.method === 'POST' && call.endpoint === '/session/ses_recovered/message'));
+  assert.deepEqual(sessions.map((session) => session.id), ['ses_recovered']);
   assert.equal(calls.filter((call) => call.method === 'POST' && call.endpoint === '/session').length, 1);
   await deleteChefSession({ userId: '987654', requestOpenCode });
 });

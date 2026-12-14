@@ -65,7 +65,7 @@ function parseFoodTime(text) {
     const minute = Number(meridiem[2] || 0);
     if (hour < 1 || hour > 12 || minute > 59) return { invalid: true };
     const suffix = meridiem[3].replace(/\s/g, '');
-    const pm = suffix === 'pm' || /tarde|noche/.test(suffix);
+    const pm = suffix === 'pm' || suffix === 'delatarde' || (suffix === 'delanoche' && hour !== 12);
     return { hours: [hour % 12 + (pm ? 12 : 0)], minute, precision: meridiem[2] ? 'minute' : 'hour' };
   }
   const clock = [...normalized.matchAll(/\b(?:a\s+las?\s+)?(\d{1,2}):(\d{2})\b/g)].at(-1)
@@ -93,11 +93,11 @@ function applyFoodMacroReferences(items, referenceItems) {
   return items.map((item) => {
     const sameName = (value) => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
     const matches = referenceItems.filter((candidate) => sameName(candidate.name) === sameName(item.name));
-    const signature = (candidate) => JSON.stringify(['quantityGrams', 'energyKcal', 'proteinG', 'carbohydrateG', 'fatG', 'macroStatus', 'macroSource', 'sourceName', 'sourceUrl', 'sourceQuote'].map((key) => candidate[key] ?? null));
+    const signature = (candidate) => JSON.stringify(['basis', 'quantityGrams', 'energyKcal', 'proteinG', 'carbohydrateG', 'fatG', 'macroStatus', 'macroSource', 'sourceName', 'sourceUrl', 'sourceQuote'].map((key) => candidate[key] ?? null));
     const ambiguousSource = matches.length > 1 && matches.some((candidate) => signature(candidate) !== signature(matches[0]));
     const source = ambiguousSource ? null : item.referenceItemId == null ? matches[0]
       : matches.find((candidate) => String(candidate.itemId ?? candidate.targetItemId) === String(item.referenceItemId));
-    const sourceGrams = Number(source?.quantityGrams);
+    const sourceGrams = source?.basis === 'per_100g' ? 100 : Number(source?.quantityGrams);
     const quantityGrams = Number(item.quantityGrams);
     const completeMacros = source && ['energyKcal', 'proteinG', 'carbohydrateG', 'fatG'].every((key) => source[key] != null && Number.isFinite(Number(source[key])));
     if (!completeMacros || !source || sameName(item.name) !== sameName(source.name) || !Number.isFinite(sourceGrams) || sourceGrams <= 0) return item;
@@ -155,7 +155,7 @@ function selectedNutritionDateAnswer(question, answer) {
   const text = String(answer || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\./g, '').trim();
   const affirmative = /^(?:si|confirmo|correcto|de acuerdo|claro|adelante)(?:\b|$)/.test(text);
   const negative = /^(?:no|cambiar|cancela|cancelar)(?:\b|$)/.test(text);
-  const lastSecond = /^(?:23:59:59|11:59:59\s*(?:p\s*m|pm))$/.test(text);
+  const lastSecond = /^(?:a\s+las?\s+|la\s+hora\s+es\s+)?(?:23:59:59|11:59:59\s*p\s*m)$/.test(text);
   const time = lastSecond ? { hours: [23], minute: 59 } : parseFoodTime(answer);
   const timeOnly = /^\s*(?:(?:a\s+las?\s+)|(?:la\s+hora\s+es\s+))?\d{1,2}(?::\d{2})?(?::\d{2})?\s*(?:am|pm|a\s*m|p\s*m|de la manana|de la tarde|de la noche)?\s*$/i.test(text);
   const mentionsTime = timeOnly || /\b(?:hora|a las?|am|pm|manana|tarde|noche)\b/.test(text);
@@ -434,12 +434,19 @@ function shouldSkipFoodSelectionQuestion({ question, items, correctionIntent, ac
 }
 
 function parseDeclaredFoodLine(description) {
-  const [name, quantityText, macroText, ...extra] = String(description || '').split('|').map((part) => part.trim());
+  let [name, quantityText, macroText, ...extra] = String(description || '').split('|').map((part) => part.trim());
+  const label = quantityText?.match(/^etiqueta por (?:100 g|(?:porción|envase) de (\d+(?:[.,]\d+)?) g);\s*/i);
+  if (label) {
+    if (label[1] && !(Number(label[1].replace(',', '.')) > 0)) return null;
+    if (!/^total consumido:/i.test(macroText || '')) return null;
+    quantityText = quantityText.slice(label[0].length);
+    macroText = macroText.replace(/^total consumido:\s*/i, '');
+  }
   const quantity = quantityText?.match(/^cantidad consumida:\s*(\d+(?:[.,]\d+)?)\s*g$/i);
   const parts = macroText?.split(';').map((part) => part.trim()) || [];
   const number = '(\\d+(?:[.,]\\d+)?)';
   const read = (index, label) => {
-    const match = parts[index]?.match(new RegExp(`^${number}\\s*(?:g\\s*)?${label}$`, 'i'));
+    const match = parts[index]?.match(new RegExp(`^${number}\\s*${label}$`, 'i'));
     return match ? Number(match[1].replace(',', '.')) : null;
   };
   if (extra.length || !name || name.length > 150 || !quantity || parts.length !== 4) return null;
@@ -477,7 +484,7 @@ function explicitFoodMasses(description) {
 
 function hasExplicitVolume(item) {
   return item?.quantityGrams == null && typeof item?.quantityText === 'string'
-    && /\b(?:\d+(?:[.,]\d+)?|un(?:a|o)?|dos|tres|cuatro|cinco)\s*(?:ml|millilitros?|cucharaditas?|cditas?|cucharadas?|cdas?|pizcas?|tazas?|vasos?|puñados?|piezas?|rebanadas?|cucharones?)\b/i.test(item.quantityText);
+    && /\b(?:\d+(?:[.,]\d+)?|un(?:a|o)?|dos|tres|cuatro|cinco)\s*(?:ml|mill?ilitros?|cucharaditas?|cditas?|cucharadas?|cdas?|pizcas?|tazas?|vasos?|puñados?|piezas?|rebanadas?|cucharones?)\b/i.test(item.quantityText);
 }
 
 function foodSegments(text) {
@@ -526,8 +533,10 @@ function applyExplicitQuantities(items, descriptions, allowUniqueMass = false) {
       .filter((measure) => measure.score > 0).sort((a, b) => b.score - a.score);
     const best = matches[0];
     if (best && (!matches[1] || best.score > matches[1].score)) {
-      if (/^(?:ml|mililitros?)$/.test(best.unit)) item.quantityText = `${best.value} ml`;
-      else {
+      if (/^(?:ml|mililitros?)$/.test(best.unit)) {
+        item.quantityGrams = null;
+        item.quantityText = `${best.value} ml`;
+      } else {
         item.quantityGrams = best.value * (/^(?:kg|kilogramos?)$/.test(best.unit) ? 1000 : 1);
         item.quantityText = `${item.quantityGrams} g`;
       }
@@ -596,6 +605,7 @@ function explicitMassGrams(value) {
 
 function applyPreviewQuantityEdits(items, pendingItems, edits) {
   if (!Array.isArray(items) || !Array.isArray(pendingItems) || !Array.isArray(edits)) return items;
+  const changes = [];
   for (const edit of edits) {
     if (!edit || typeof edit.originalName !== 'string' || typeof edit.originalSourceText !== 'string'
       || typeof edit.originalQuantityText !== 'string' || edit.name !== edit.originalName) continue;
@@ -609,9 +619,9 @@ function applyPreviewQuantityEdits(items, pendingItems, edits) {
       && (item.sourceText === prior.sourceText || item.quantityGrams === prior.quantityGrams));
     if (matches.length !== 1) matches = items.filter((item) => item.name === prior.name);
     if (matches.length !== 1) continue;
-    const item = matches[0];
-    item.name = prior.name;
-    item.sourceText = prior.sourceText;
+    changes.push({ item: matches[0], prior, quantityGrams, edit });
+  }
+  for (const { item, prior, quantityGrams, edit } of changes) {
     if (prior.macroBasis === 'per_100g') {
       item.macros = { ...prior.macros };
       item.macroBasis = 'per_100g';
@@ -620,6 +630,7 @@ function applyPreviewQuantityEdits(items, pendingItems, edits) {
       item.macros = Object.fromEntries(Object.entries(prior.macros).map(([key, value]) => [key, value == null ? null : value * factor]));
       item.macroBasis = 'per_portion';
     } else continue;
+    item.sourceText = prior.sourceText;
     item.macroStatus = prior.macroStatus;
     item.macroSource = prior.macroSource;
     item.sourceName = prior.sourceName;
@@ -860,7 +871,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     const priorUserText = asksTimeChoice || asksSelectedDateConfirmation ? (await readConversation()).filter((message) => message.role === 'user').map((message) => message.content).join('\n') : '';
     const parsedFoodReference = parseFoodReferenceTime(entry.descripcion) || parseFoodReferenceTime(saved.description);
     const foodReference = parsedFoodReference?.time && !parsedFoodReference.time.invalid ? parsedFoodReference : null;
-    const requestedTime = parseFoodTime(foodReference?.withoutReferenceTime || entry.descripcion) || selectedDateAnswer?.time || priorDateAnswer?.time || (priorUserText ? parseFoodTime(priorUserText) : null);
+    const requestedTime = selectedDateAnswer?.time || parseFoodTime(foodReference?.withoutReferenceTime || entry.descripcion) || priorDateAnswer?.time || (priorUserText ? parseFoodTime(priorUserText) : null);
     const asksAddition = /\b(agrega|agregar|añade|añadir|incorpora|incorporar)\b/i.test(entry.descripcion);
     const reuseAsNewMeal = Boolean(foodReference) && !correctionIntent && !asksAddition;
     const conversation = existingDraftDate || saved.question || saved.description !== entry.descripcion
@@ -974,7 +985,7 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     }
     if (reuseAsNewMeal && result) { result.action = 'new'; result.targetEntryId = null; }
     let items = applyPreviewQuantityEdits(
-      repairEstimatedEnergy(applyFoodMacroReferences(applyExplicitQuantities(Array.isArray(result?.items) ? result.items : [], quantityContext, answeredPendingQuantity), referenceItems)),
+      directReply?.items ?? repairEstimatedEnergy(applyFoodMacroReferences(applyExplicitQuantities(Array.isArray(result?.items) ? result.items : [], quantityContext, answeredPendingQuantity), referenceItems)),
       pendingFoodItems, data.previewEdits,
     );
     if (result) result.items = items;
@@ -1109,7 +1120,9 @@ SELECT JSON_OBJECT('state',estado,'fecha',DATE_FORMAT(fecha_consumo,'%Y-%m-%d'),
     if (effectiveTime && appendTargetId == null) {
       const hour = effectiveTime.hours.length === 1 ? effectiveTime.hours[0] : null;
       const calendarDate = entry.fecha;
-      createdAt = hour == null ? null : localDateTimeToUtc(calendarDate, hour, effectiveTime.minute, entry.timezone)?.replace(/:00$/, selectedDateAnswer?.lastSecond ? ':59' : ':00');
+      const confirmedTime = selectedDateAnswer || priorDateAnswer;
+      createdAt = hour == null ? null : localDateTimeToUtc(calendarDate, hour, effectiveTime.minute, entry.timezone);
+      if (confirmedTime?.lastSecond && effectiveTime === confirmedTime.time) createdAt = createdAt?.replace(/:00$/, ':59');
       if (!createdAt) clarification = [clarification, 'Esa hora no existe en la fecha seleccionada por el cambio de horario. Confirma una hora válida.'].filter(Boolean).join(' ');
     }
     clarification = items.find((item) => item.deductionQuestion)?.deductionQuestion || clarification;
