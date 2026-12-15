@@ -22,6 +22,7 @@ class Element {
   isConnected = true;
   matches() { return false; }
   closest() { return this.parent || null; }
+  getClientRects() { return this.hidden ? [] : [{}]; }
   querySelector(selector) { return (this.queried ||= {})[selector] ||= new Element(); }
   querySelectorAll() { return []; }
   after() {}
@@ -291,6 +292,60 @@ test('personal preferences open with clearly marked fictitious defaults', () => 
   assert.equal(elements['#medicationsDetails'].hidden, true);
 });
 
+test('changing allergy and medication status clears details only when hiding them', async () => {
+  const saved = {
+    deviceMode: 'ninguno', patronAlimentario: 'sin_preferencia',
+    allergiesStatus: 'registradas', allergiesDetails: 'cacahuate',
+    medicationsStatus: 'registrados', medicationsDetails: 'medicamento',
+  };
+  const initialAllergyStatus = Object.assign(new Element(), { value: 'registradas' });
+  const initialMedicationStatus = Object.assign(new Element(), { value: 'registrados' });
+  const initialAllergyDetails = Object.assign(new Element(), { value: 'cacahuate' });
+  const initialMedicationDetails = Object.assign(new Element(), { value: 'medicamento' });
+  const flow = loadFlow('', async () => ({ ok: true, json: async () => ({ preferences: saved }) }), {
+    elements: {
+      '#allergiesStatus': initialAllergyStatus, '#medicationsStatus': initialMedicationStatus,
+      '#allergiesDetails': initialAllergyDetails, '#medicationsDetails': initialMedicationDetails,
+    },
+  });
+  const { elements } = flow;
+  assert.equal(elements['#allergiesDetails'].value, 'cacahuate');
+  assert.equal(elements['#medicationsDetails'].value, 'medicamento');
+  elements['#allergiesStatus'].dispatch('change');
+  assert.equal(elements['#allergiesDetails'].value, 'cacahuate');
+  elements['#medicationsStatus'].value = 'registrados';
+  elements['#medicationsDetails'].value = 'medicamento';
+  elements['#medicationsStatus'].dispatch('change');
+  assert.equal(elements['#medicationsDetails'].value, 'medicamento');
+  elements['#allergiesStatus'].value = 'sin_informacion';
+  elements['#allergiesStatus'].dispatch('change');
+  elements['#medicationsStatus'].value = 'no_uso';
+  elements['#medicationsStatus'].dispatch('change');
+  for (const id of ['allergiesDetails', 'medicationsDetails']) {
+    assert.equal(elements[`#${id}`].value, '');
+    assert.equal(elements[`#${id}`].hidden, true);
+    assert.equal(elements[`#${id}`].required, false);
+  }
+
+  const edit = loadFlow('', async () => ({ ok: true, json: async () => ({ preferences: saved }) }));
+  await edit.elements['#morePreferencesButton'].dispatch('click');
+  assert.equal(edit.elements['#editAllergiesDetails'].value, 'cacahuate');
+  assert.equal(edit.elements['#editMedicationsDetails'].value, 'medicamento');
+  edit.elements['#editAllergiesStatus'].dispatch('change');
+  edit.elements['#editMedicationsStatus'].dispatch('change');
+  assert.equal(edit.elements['#editAllergiesDetails'].value, 'cacahuate');
+  assert.equal(edit.elements['#editMedicationsDetails'].value, 'medicamento');
+  edit.elements['#editAllergiesStatus'].value = 'sin_informacion';
+  edit.elements['#editAllergiesStatus'].dispatch('change');
+  edit.elements['#editMedicationsStatus'].value = 'no_uso';
+  edit.elements['#editMedicationsStatus'].dispatch('change');
+  for (const id of ['editAllergiesDetails', 'editMedicationsDetails']) {
+    assert.equal(edit.elements[`#${id}`].value, '');
+    assert.equal(edit.elements[`#${id}`].hidden, true);
+    assert.equal(edit.elements[`#${id}`].required, false);
+  }
+});
+
 test('edit forms load saved values and cancel returns to More without logout', async () => {
   const { elements, destinations, requests } = loadFlow('?edit=1');
   await new Promise(setImmediate);
@@ -329,6 +384,29 @@ test('profile save does not report a successful refresh when reloading the profi
   assert.doesNotMatch(flow.elements['#accountProfileFeedback'].textContent, /Perfil actualizado; se conservó/);
 });
 
+test('account profile dialog restores focus only to an available trigger', () => {
+  const flow = loadFlow('', undefined, { ids: ['accountProfileDialog', 'moreAccountProfileButton'] });
+  const dialog = flow.elements['#accountProfileDialog'];
+  const trigger = flow.elements['#moreAccountProfileButton'];
+  dialog.dispatch('close');
+  assert.equal(trigger.focused, true);
+
+  trigger.focused = false;
+  trigger.isConnected = false;
+  dialog.dispatch('close');
+  assert.equal(trigger.focused, false);
+
+  trigger.isConnected = true;
+  trigger.disabled = true;
+  dialog.dispatch('close');
+  assert.equal(trigger.focused, false);
+
+  trigger.disabled = false;
+  trigger.hidden = true;
+  dialog.dispatch('close');
+  assert.equal(trigger.focused, false);
+});
+
 test('cancel on initial preferences revokes the session and returns to login', async () => {
   const { elements, destinations, requests } = loadFlow();
   await elements['#cancelPreferences'].dispatch('click');
@@ -348,14 +426,63 @@ test('biometrics submits once and keeps the save confirmation when refresh fails
   }, { ids });
   const form = flow.elements['#biometricsForm'];
   form.reset = () => {};
+  const submit = form.querySelector('button[type="submit"]');
+  submit.textContent = 'Guardar registro biométrico';
   flow.evaluate('updateBiometricSource = () => {}; loadBiometrics = async () => false; loadAccountProfile = async () => ({});');
   const saving = form.dispatch('submit');
+  assert.equal(submit.disabled, true);
+  assert.equal(submit.textContent, 'Guardando…');
   await form.dispatch('submit');
   assert.equal(posts, 1);
   finishSave({ ok: true, json: async () => ({}) });
   await saving;
   assert.match(flow.elements['#biometricsFormFeedback'].textContent, /quedó guardada/);
-  assert.equal(form.querySelector('button[type="submit"]').disabled, false);
+  assert.equal(submit.disabled, false);
+  assert.equal(submit.textContent, 'Guardar registro biométrico');
+});
+
+test('switching BIA to manual and back clears only optional BIA values', () => {
+  const optionalIds = ['biometricBodyAge', 'biometricBodyFat', 'biometricBmr', 'biometricVisceral', 'biometricBmi', 'biometricMuscle'];
+  const { elements } = loadFlow('', undefined, {
+    ids: ['biometricSource', 'biometricBiaFields', 'biometricWeight', 'biometricNotes', ...optionalIds],
+  });
+  const source = elements['#biometricSource'];
+  const biaFields = elements['#biometricBiaFields'];
+  biaFields.querySelectorAll = () => optionalIds.map((id) => elements[`#${id}`]);
+  source.value = 'bia';
+  optionalIds.forEach((id) => { elements[`#${id}`].value = '12'; });
+  elements['#biometricWeight'].value = '70';
+  elements['#biometricNotes'].value = 'nota';
+
+  source.value = 'manual';
+  source.dispatch('change');
+  assert.deepEqual(optionalIds.map((id) => elements[`#${id}`].value), ['', '', '', '', '', '']);
+  assert.equal(elements['#biometricWeight'].value, '70');
+  assert.equal(elements['#biometricNotes'].value, 'nota');
+
+  source.value = 'bia';
+  source.dispatch('change');
+  assert.deepEqual(optionalIds.map((id) => elements[`#${id}`].value), ['', '', '', '', '', '']);
+});
+
+test('biometrics restores the save button after HTTP and network errors', async () => {
+  for (const fetchOverride of [
+    async () => ({ ok: false, json: async () => ({ error: 'Error HTTP.' }) }),
+    async () => { throw new Error('Error de red.'); },
+  ]) {
+    const { elements, evaluate } = loadFlow('', fetchOverride, {
+      ids: ['biometricsForm', 'biometricsFormFeedback', 'biometricSource', 'biometricWeight', 'biometricNotes'],
+    });
+    const form = elements['#biometricsForm'];
+    form.reset = () => {};
+    const submit = form.querySelector('button[type="submit"]');
+    submit.textContent = 'Guardar registro biométrico';
+    evaluate('updateBiometricSource = () => {};');
+    await form.dispatch('submit');
+    assert.equal(submit.disabled, false);
+    assert.equal(submit.textContent, 'Guardar registro biométrico');
+    assert.notEqual(elements['#biometricsFormFeedback'].textContent, 'Guardando…');
+  }
 });
 
 test('calendar date picker navigates arbitrary dates and keeps the selected day in the URL', () => {
@@ -377,6 +504,8 @@ test('dashboard has responsive calendar and More exposes editable forms and acco
   const css = readFileSync(require.resolve('./dashboard_nutricional.css'), 'utf8');
   const js = readFileSync(require.resolve('./onboarding-flow.js'), 'utf8');
   assert.match(html, /<input id="daySelect"[^>]*type="date"/);
+  assert.match(html, /Las comidas se resumen según su día nutricional y la zona horaria de tu cuenta\./);
+  assert.doesNotMatch(html, /fecha calendario local/);
   assert.doesNotMatch(html, /objetivos-iniciales|personalObjectivesPanel|objectivesEditDialog|moreObjectivesButton/);
   assert.ok(html.indexOf('id="todayView"') < html.indexOf('id="daySelect"'));
   assert.ok(html.indexOf('id="daySelect"') < html.indexOf('id="progressView"'));
@@ -1263,9 +1392,11 @@ test('restored food drafts place their current question after the editable previ
   }
 });
 
-test('More tab switches the visible dashboard section', () => {
+test('More tab switches the visible section and scrolls only after activation', () => {
   const tabs = ['today', 'progress', 'more'].map((dashboardTab) => Object.assign(new Element(), { dataset: { dashboardTab } }));
   const views = ['today', 'progress', 'more'].map((dashboardView) => Object.assign(new Element(), { dataset: { dashboardView }, hidden: true }));
+  const scrolls = [];
+  views.forEach((view) => { view.scrollIntoView = (options) => scrolls.push([view.dataset.dashboardView, options]); });
   const nodeList = (items) => ({ length: items.length, forEach: (callback) => items.forEach(callback), [Symbol.iterator]: function* () { yield* items; } });
   const document = {
     addEventListener() {},
@@ -1274,10 +1405,13 @@ test('More tab switches the visible dashboard section', () => {
   };
   const window = { fetch: async () => ({ ok: true }), addEventListener() {}, location: { search: '', href: 'http://localhost/dashboard_nutricional.html', pathname: '/dashboard_nutricional.html', assign() {} } };
   vm.runInNewContext(readFileSync(require.resolve('./onboarding-flow.js'), 'utf8'), { document, window, fetch: async () => ({ ok: true }), Intl, URL, URLSearchParams, navigator: { wakeLock: null }, setTimeout: (callback, ms) => { if (ms <= 1500) setImmediate(callback); return 0; }, clearTimeout() {} });
+  assert.deepEqual(scrolls, []);
   tabs[2].dispatch('click');
   assert.equal(views[2].hidden, false);
   assert.equal(views[0].hidden, true);
   assert.equal(tabs[2].attributes['aria-current'], 'page');
+  assert.deepEqual(scrolls, [['more', { block: 'start', behavior: 'smooth' }]]);
+  assert.equal(tabs[2].focused, undefined);
 });
 
 test('day-type controls are replaced by a time-ordered food list region', () => {

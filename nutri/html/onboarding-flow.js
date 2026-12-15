@@ -1122,11 +1122,13 @@ if (preferencesEditMode) {
   document.querySelector('#savePreferencesButton').textContent = 'Guardar cambios';
   document.querySelector('#cancelPreferences').textContent = 'Cancelar';
 }
-function toggleDetails(statusId, labelId, detailsId, visibleValue) {
+function toggleDetails(statusId, labelId, detailsId, visibleValue, clearWhenHidden = false) {
   const visible = document.querySelector(`#${statusId}`).value === visibleValue;
+  const details = document.querySelector(`#${detailsId}`);
   document.querySelector(`#${labelId}`).hidden = !visible;
-  document.querySelector(`#${detailsId}`).hidden = !visible;
-  document.querySelector(`#${detailsId}`).required = visible;
+  details.hidden = !visible;
+  details.required = visible;
+  if (!visible && clearWhenHidden) details.value = '';
 }
 
 for (const [status, label, details, value] of [
@@ -1134,8 +1136,14 @@ for (const [status, label, details, value] of [
   ['medicationsStatus', 'medicationsDetailsLabel', 'medicationsDetails', 'registrados'],
 ]) {
   const select = document.querySelector(`#${status}`);
-  select?.addEventListener('change', () => toggleDetails(status, label, details, value));
+  select?.addEventListener('change', () => toggleDetails(status, label, details, value, true));
   if (select) toggleDetails(status, label, details, value);
+}
+for (const [status, label, details, value] of [
+  ['editAllergiesStatus', 'editAllergiesDetailsLabel', 'editAllergiesDetails', 'registradas'],
+  ['editMedicationsStatus', 'editMedicationsDetailsLabel', 'editMedicationsDetails', 'registrados'],
+]) {
+  document.querySelector(`#${status}`)?.addEventListener('change', () => toggleDetails(status, label, details, value, true));
 }
 
 if (preferencesForm && preferencesEditMode) {
@@ -1426,6 +1434,7 @@ function updateBiometricSource() {
   if (!biaFields || !biometricSource) return;
   biaFields.hidden = biometricSource.value !== 'bia';
   biometricSource.setAttribute('aria-expanded', String(!biaFields.hidden));
+  if (biaFields.hidden) biaFields.querySelectorAll('input').forEach((input) => { input.value = ''; });
 }
 
 async function loadBiometrics() {
@@ -1509,7 +1518,9 @@ biometricForm?.addEventListener('submit', async (event) => {
   event.preventDefault();
   const submit = biometricForm.querySelector('button[type="submit"]');
   if (submit.disabled) return;
+  const originalText = submit.textContent;
   submit.disabled = true;
+  submit.textContent = 'Guardando…';
   const feedback = document.querySelector('#biometricsFormFeedback');
   feedback.textContent = '';
   const isBia = biometricSource.value === 'bia';
@@ -1542,6 +1553,7 @@ biometricForm?.addEventListener('submit', async (event) => {
     notifyApp(feedback.textContent, 'error');
   } finally {
     submit.disabled = false;
+    submit.textContent = originalText;
   }
 });
 
@@ -2883,9 +2895,12 @@ const dashboardTabs = document.querySelectorAll('[data-dashboard-tab]');
 const dashboardViews = document.querySelectorAll('[data-dashboard-view]');
 if (dashboardTabs.length) {
   const params = new URLSearchParams(window.location.search || '');
-  const showView = (view) => {
+  const showView = (view, scroll = false) => {
     dashboardTabs.forEach((button) => button.setAttribute('aria-current', String(button.dataset.dashboardTab === view ? 'page' : 'false')));
-    dashboardViews.forEach((section) => { section.hidden = section.dataset.dashboardView !== view; });
+    dashboardViews.forEach((section) => {
+      section.hidden = section.dataset.dashboardView !== view;
+      if (scroll && !section.hidden) section.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    });
     const url = new URL(window.location.href);
     if (url.searchParams.has('view')) {
       url.searchParams.set('view', view);
@@ -2894,7 +2909,7 @@ if (dashboardTabs.length) {
   };
   const initialView = [...dashboardTabs].some((button) => button.dataset.dashboardTab === params.get('view')) ? params.get('view') : 'today';
   showView(initialView);
-  dashboardTabs.forEach((button) => button.addEventListener('click', () => showView(button.dataset.dashboardTab)));
+  dashboardTabs.forEach((button) => button.addEventListener('click', () => showView(button.dataset.dashboardTab, true)));
 }
 
 let progressLoadId = 0;
@@ -4255,6 +4270,10 @@ document.querySelector('#moreAccountProfileButton')?.addEventListener('click', (
 });
 document.querySelector('#closeAccountProfileDialog')?.addEventListener('click', () => {
   document.querySelector('#accountProfileDialog').close();
+});
+document.querySelector('#accountProfileDialog')?.addEventListener('close', () => {
+  const trigger = document.querySelector('#moreAccountProfileButton');
+  if (trigger?.isConnected && !trigger.disabled && !trigger.hidden && trigger.getClientRects().length) trigger.focus();
 });
 
 document.querySelector('#accountProfileForm')?.addEventListener('submit', async (event) => {
