@@ -49,6 +49,8 @@
 - 2026-10-20 10:53 CST — Docker Compose: añadido el punto de montaje `garmin-connect-mcp/` al proyecto; Docker no podía crear el destino anidado bajo `/app:ro` y el contenedor de la app no arrancaba.
 - 2026-10-20 10:52 CST — Docker Compose: corregido el healthcheck de MySQL para usar `mysqladmin ping` autenticado con `MYSQL_ROOT_PASSWORD`; el `healthcheck.sh` configurado no existe en la imagen y bloqueaba el inicio de la app. No se ejecutaron pruebas.
 # Log de cambios
+- 2026-12-17 14:04 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.123 a 0.1.124; la versión visible del dashboard se obtiene desde ese archivo.
+- 2026-12-17 14:03 CST — Creada la migración de datos `0019_registro_bia_20261214.sql` para insertar la medición BIA autorizada de `usuario_id=25` el 2026-12-14, protegida por identidad de producción y sin duplicar otra BIA del día. Actualizado `esquema-bd.md`; solo se consultó MySQL local, sin aplicar la migración ni modificar producción.
 - 2026-12-17 12:52 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.122 a 0.1.123; la versión visible del dashboard se obtiene desde ese archivo.
 - 2026-12-17 12:51 CST — Progreso: neutralizada también la apariencia nativa y sombra de los botones del cierre semanal para mantener las filas planas; foco visible y diseño adaptable conservados. Pruebas no ejecutadas según AGENTS.md.
 - 2026-12-17 12:48 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.121 a 0.1.122; la versión visible del dashboard se obtiene desde ese archivo.
