@@ -3145,10 +3145,16 @@ function renderWeeklyDays(days) {
     const weekday = document.createElement('strong');
     weekday.textContent = new Intl.DateTimeFormat('es-MX', { weekday: 'short', timeZone: 'UTC' }).format(new Date(`${day.date}T12:00:00Z`));
     const status = document.createElement('span');
-    status.textContent = day.protein != null && day.goal != null
-      ? `${formatWeeklyNumber(day.protein)}/${formatWeeklyNumber(day.goal)} g · ${labels[day.state]}${day.estimated ? ' · estimado' : ''}`
-      : labels[day.state];
-    button.append(weekday, status);
+    status.className = 'weekly-review-status';
+    status.textContent = `${labels[day.state]}${day.estimated ? ' · estimado' : ''}`;
+    if (day.protein != null && day.goal != null) {
+      const protein = document.createElement('span');
+      protein.className = 'weekly-review-protein';
+      protein.textContent = `${formatWeeklyNumber(day.protein)} / ${formatWeeklyNumber(day.goal)} g`;
+      button.append(weekday, protein, status);
+    } else {
+      button.append(weekday, status);
+    }
     button.addEventListener('click', () => {
       const url = new URL(window.location.href);
       url.searchParams.set('date', day.date);
