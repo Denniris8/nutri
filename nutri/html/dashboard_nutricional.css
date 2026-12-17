@@ -206,7 +206,7 @@ button, select, input, summary, a { -webkit-tap-highlight-color: transparent; }
 .progress-biometrics { min-width: 0; }
 .progress-quality-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 12px; }
 .weekly-review-days { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 12px; }
-.weekly-review-day { display: grid; grid-template-columns: minmax(80px, .45fr) minmax(0, 1fr) minmax(140px, .7fr); align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 52px; box-sizing: border-box; padding: 8px 10px; border: 0; border-radius: 0; background: transparent; color: var(--md-sys-color-on-surface); font: inherit; text-align: left; cursor: pointer; }
+.weekly-review-day { appearance: none; -webkit-appearance: none; display: grid; grid-template-columns: minmax(80px, .45fr) minmax(0, 1fr) minmax(140px, .7fr); align-items: center; gap: 12px; width: 100%; min-width: 0; min-height: 52px; box-sizing: border-box; padding: 8px 10px; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--md-sys-color-on-surface); font: inherit; text-align: left; cursor: pointer; }
 .weekly-review-day strong, .weekly-review-day span { display: block; overflow-wrap: anywhere; }
 .weekly-review-day strong { font-size: 13px; font-weight: 600; }
 .weekly-review-protein { font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
