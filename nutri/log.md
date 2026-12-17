@@ -49,6 +49,8 @@
 - 2026-10-20 10:53 CST — Docker Compose: añadido el punto de montaje `garmin-connect-mcp/` al proyecto; Docker no podía crear el destino anidado bajo `/app:ro` y el contenedor de la app no arrancaba.
 - 2026-10-20 10:52 CST — Docker Compose: corregido el healthcheck de MySQL para usar `mysqladmin ping` autenticado con `MYSQL_ROOT_PASSWORD`; el `healthcheck.sh` configurado no existe en la imagen y bloqueaba el inicio de la app. No se ejecutaron pruebas.
 # Log de cambios
+- 2026-12-17 12:04 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.120 a 0.1.121; la versión visible del dashboard se obtiene desde ese archivo.
+- 2026-12-17 11:57 CST — Progreso: cierre semanal rediseñado como lista de filas sin tarjetas por día; proteína y estado se leen en columnas en escritorio y se apilan junto al día en móvil. Se conservan estados, accesibilidad y navegación; pruebas no ejecutadas según AGENTS.md.
 - 2026-12-17 11:48 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.119 a 0.1.120; la versión visible del dashboard se obtiene desde ese archivo.
 - 2026-12-17 11:47 CST — Progreso: rediseñados los estados del cierre semanal con jerarquía tipográfica, contraste por estado y una rejilla adaptable; se conservan los nombres accesibles y la navegación diaria. Pruebas no ejecutadas según AGENTS.md.
 - 2026-11-20 12:32 CST — Sincronización Garmin: eliminado el conteo de actividades descartadas; el resumen distingue nuevas/actualizadas/sin cambios e informa pasos y kcal activas concretos recibidos y guardados por fecha. Avisos parciales ahora usan advertencia. VERSION 0.1.89 → 0.1.90. Añadida prueba de formato, no ejecutada según las reglas del proyecto.
