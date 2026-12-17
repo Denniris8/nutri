@@ -955,3 +955,5 @@
 - 2026-12-15 11:45 CST — Ciclo #101 UI/UX: los detalles de alergias y medicamentos se limpian al cambiar a estados que los ocultan, tanto en onboarding como en edición; la carga conserva datos registrados. Regresiones añadidas, sin ejecutar.
 - 2026-12-15 11:46 CST — Ciclo #102 UI/UX rechazado: no se limita navegación a días pasados sin requisito confirmado; habría que definir tratamiento de `?date` futuro y fecha según zona horaria de cuenta.
 - 2026-12-15 11:49 CST — Ciclo #103 UI/UX: el hint de fecha ahora explica que las comidas se resumen según el día nutricional y la zona horaria de cuenta; regresión estática añadida, sin ejecutar.
+- 2026-12-17 15:36 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.124 a 0.1.125; el dashboard lee la versión desde ese archivo.
+- 2026-12-17 15:30 CST — OpenCode: fijadas a 2.6.3 la versión del instalador y la etiqueta de imagen Docker. Por error se ejecutó `../pull` en local: recreó OpenCode, OCRia, MySQL y Nutri; no se desplegó a producción.
