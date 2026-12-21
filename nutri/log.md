@@ -1,3 +1,5 @@
+- 2026-12-21 11:49 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.125 a 0.1.126.
+- 2026-12-21 11:49 CST — Registro y borradores de comidas: la pregunta pendiente se muestra una sola vez al final, después de los alimentos editables. Regresión ampliada sin ejecutar pruebas.
 - 2026-12-14 15:47 CST — Preparación del commit solicitado: VERSION incrementada de 0.1.118 a 0.1.119; dashboard sincronizado automáticamente desde VERSION.
 - 2026-12-15 09:11 CST — Vista previa de comidas en móvil: estado y macros se muestran en columnas separadas de la misma fila, sin dejar media cuadrícula vacía.
 - 2026-12-14 15:46 CST — Historial de comidas: al editar o borrar la búsqueda se retiran las coincidencias anteriores y se ignoran respuestas y avisos obsoletos. Prueba añadida, sin ejecutar.

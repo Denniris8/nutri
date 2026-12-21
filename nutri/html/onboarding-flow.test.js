@@ -1378,7 +1378,8 @@ test('restored food drafts place their current question after the editable previ
   for (const questionInMessages of [false, true]) {
     const question = '¿Cuántos gramos de pollo consumiste?';
     const messages = [{ role: 'user', content: 'Pollo' }];
-    if (questionInMessages) messages.push({ role: 'assistant', content: question });
+    if (questionInMessages) messages.push({ role: 'assistant', content: question },
+      { role: 'assistant', content: 'Puedes editar las cantidades.' });
     const flow = loadFlow('', async () => ({ ok: true, json: async () => ({ draft: {
       requestId: 'draft', fecha: '2026-11-18', question, messages,
       previewItems: [{ name: 'Pollo', quantityGrams: null }],
@@ -1388,7 +1389,9 @@ test('restored food drafts place their current question after the editable previ
     const previewIndex = children.findIndex((child) => child.className === 'food-chat-preview');
     const questions = children.filter((child) => child.dataset.role === 'assistant' && child.children?.[1]?.textContent === question);
     assert.equal(questions.length, 1);
-    assert.ok(previewIndex >= 0 && children.indexOf(questions[0]) > previewIndex);
+    assert.ok(previewIndex >= 0);
+    assert.equal(children.at(-2).className, 'food-chat-preview');
+    assert.equal(children.at(-1), questions[0]);
   }
 });
 

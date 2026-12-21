@@ -2369,17 +2369,14 @@ function renderFoodChat(messages, previewItems = [], question = null) {
   const chat = document.querySelector('#foodChatMessages');
   chat.replaceChildren();
   const thread = document.querySelector('#foodChatThread');
-  thread.hidden = !messages.length && document.querySelector('#foodLoading').hidden;
-  const questionIndex = question ? messages.findLastIndex((message) => message.role === 'assistant' && message.content === question) : -1;
+  thread.hidden = !messages.length && !question && document.querySelector('#foodLoading').hidden;
+  const lastUserIndex = messages.findLastIndex((message) => message.role === 'user');
   for (const [index, message] of messages.entries()) {
-    if (index === questionIndex) renderFoodPreview(previewItems);
-    if (index === questionIndex) appendFoodQuestion(question);
-    else appendFoodChatMessage(message.role, message.content);
+    if (question && index > lastUserIndex && message.role === 'assistant' && message.content.trim() === question.trim()) continue;
+    appendFoodChatMessage(message.role, message.content);
   }
-  if (questionIndex < 0) {
-    renderFoodPreview(previewItems);
-    if (question) appendFoodQuestion(question);
-  }
+  renderFoodPreview(previewItems);
+  if (question) appendFoodQuestion(question);
   scrollChatToLatest(chat);
 }
 
